@@ -49,11 +49,11 @@ export function freshFixture(type, i = 0) {
 }
 export const stepRng = (run, salt = 0) => makeRng((run.seed ^ Math.imul(run.step + 1, 0x9e3779b1) ^ Math.imul(salt + 7, 0x85ebca6b)) >>> 0);
 
-const HP = [6, 14.5, 18.6], DMG = [1.25, 1.45, 1.42];
+const HP = [18, 46, 66], DMG = [1.4, 1.7, 1.7], BOSS = [66, 54, 38]; // health and bite by zone: 5% here moves the win rate a lot
 export function encounter(run, node) {
   const rng = stepRng(run, 1), p = PACKS[run.zone], t = node.type;
   const kinds = t === 'boss' ? p.boss : t === 'elite' ? rng.pick(p.elite) : rng.pick(node.r <= 1 ? p.easy : p.hard);
-  const bossScale = [31, 28, 23][run.zone];
+  const bossScale = BOSS[run.zone];
   const more = t === 'boss' ? 0 : (run.zone === 0 && node.r === 0 ? 1 : 2) + (t === 'elite' ? 1 : 0), waves = Array.from({ length: more }, (_, i) => placePack(rng, rng.pick(i === more - 1 && node.r > 0 ? p.hard : p.easy)));
   return { creatures: placePack(rng, kinds), waves, hpScale: t === 'boss' ? bossScale : HP[run.zone] * (1 + node.r * 0.09) * (t === 'elite' ? 1.15 : 1), dmgScale: t === 'boss' ? 1 : DMG[run.zone], seed: Math.floor(rng() * 1e9) };
 }
@@ -75,8 +75,9 @@ export function rollCard(run, meta, rng, kind, avoid = new Set()) {
   if (kind === 'core' && rng.chance(0.22 + run.zone * 0.15)) card.inlay = rng.pick(pool(run, meta).inlay);
   return card;
 }
-export function rewards(run, meta, type) {
-  const rng = stepRng(run, 2), avoid = new Set(), out = [];
+export const starters = (run, meta) => { const rng = stepRng(run, 11), avoid = new Set(); return [0, 1, 2].map(() => rollCard(run, meta, rng, 'omen', avoid)).filter(Boolean); };
+export function rewards(run, meta, type, salt = 2) {
+  const rng = stepRng(run, salt), avoid = new Set(), out = [];
   if (type === 'elite' || type === 'boss') { for (let i = 0; i < 3; i++) { const c = rollCard(run, meta, rng, 'omen', avoid); if (c) out.push(c); } while (out.length < 3) out.push(rollCard(run, meta, rng, 'inlay', avoid)); return out; }
   const kinds = ['core', 'inlay', rng.chance(run.fixtures.length < 5 ? 0.6 : 0.2) ? 'fixture' : rng.pick(['core', 'inlay'])];
   for (const k of kinds) { const c = rollCard(run, meta, rng, k, avoid); if (c) out.push(c); }

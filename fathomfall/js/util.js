@@ -4,7 +4,7 @@ export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const damp = (a, b, k, dt) => lerp(a, b, 1 - Math.exp(-k * dt));
 export const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
-export const hyp = Math.hypot;
+export const hyp = (x, y) => Math.sqrt(x * x + y * y); // many times quicker than Math.hypot, and this runs thousands of times a frame
 
 export function makeRng(seed) {
   let s = seed >>> 0;

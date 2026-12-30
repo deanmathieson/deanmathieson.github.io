@@ -67,6 +67,7 @@ export class Fx {
     const sh = w.shot, L = sh ? sh.level : 0, lo = L ? LEVELS[L - 1] : 0, full = sh && L >= LEVELS.length, want = !sh || w.phase !== 'flight' ? (w.phase === 'resolve' && sh && sh.level ? this.gk : (w.carry || 0) / LEVELS[0] / LEVELS.length) : full ? 1 : (L + clamp((sh.heat - lo) / (LEVELS[L] - lo), 0, 1)) / LEVELS.length;
     this.gk = damp(this.gk, want, want > this.gk ? 14 : 4, dt); for (const m of this.gauge) { const u = m.material.uniforms; m.visible = true; m.position.x = m.side > 0 ? w.wallR - 0.1 : w.wallL + 0.1; m.position.y = -0.5; u.k.value = this.gk; u.t.value = t; u.hot.value = L / LEVELS.length; u.a.value = damp(u.a.value, w.phase === 'flight' || this.gk > 0.01 ? 1 : 0.6, 6, dt); }
     for (const m of this.motes) { m.t += dt / 0.27; const k = Math.min(1, m.t), e = k * k, x = (1 - e) * (m.x + m.bx * k * (1 - k) * 2) + e * m.c.x, y = (1 - e) * (m.y + m.by * k * (1 - k) * 2) + e * m.c.y; this.part(x, y, { s: 0.62, life: 0.2, c: m.col, z: 0.5 }); this.part(x, y, { s: 0.26, life: 0.12, c: '#ffffff', z: 0.6 }); if (k >= 1) this.burst(x, y, 5, { c: m.col, v: 8, s: 0.34, life: 0.3 }); } this.motes = this.motes.filter((m) => m.t < 1);
+    for (const c of w.creatures) if (c.dazed && !c.dead) for (let i = 0; i < 3; i++) { const a = t * 4.5 + (i * TAU) / 3; this.part(c.x + Math.cos(a) * c.r * 0.9, c.y + c.r + 0.35 + Math.sin(a) * 0.22, { s: 0.4, life: 0.1, c: '#ffe14d', z: 0.9 }); }
     // pearls and their trails
     let ti = 0, ci = 0, mi = 0; const seen = new Set(); this.hook.visible = false;
     for (const b of w.balls) {

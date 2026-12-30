@@ -2,17 +2,21 @@
 // what these things actually do lives in world.js and creatures.js.
 
 export const CORES = {
-  plain: { name: 'Plain pearl', passive: 'Honest and round.', act: 'Comet', text: 'Tears toward where you point, straight through every peg in the way.', uses: 1, a: '#fff6e6', b: '#e9b7a4' },
+  plain: { name: 'Plain pearl', passive: 'Honest and round.', act: 'Comet', text: 'Tears toward a creature, straight through every peg in the way. Set it off yourself and it goes where you point.', uses: 1, a: '#fff6e6', b: '#e9b7a4' },
   geode: { name: 'Geode', passive: 'Full of itself.', act: 'Shatter', text: 'Breaks into five shards. Each keeps 40% of the charge.', uses: 1, a: '#b98cff', b: '#4a2a8a' },
   anchor: { name: 'Anchor', passive: 'Heavy. Bursts pegs instead of bouncing off them.', act: 'Plummet', text: 'Drops dead straight through everything, ignores armour, and lands like a depth charge.', uses: 1, a: '#56616e', b: '#1b222b' },
-  grapnel: { name: 'Grapnel', passive: 'Trails a line that lights whatever it cuts across.', act: 'Swing', hold: true, text: 'Hold to hook the nearest peg and swing. Let go to fling.', uses: 2, a: '#ffcf5a', b: '#a8641c' },
-  ghost: { name: 'Drowned pearl', passive: 'Slips through pegs and lights them on the way.', act: 'Surface', text: 'Turns solid with a pulse that lights pegs around it. Press again to go back under.', uses: 3, a: '#d9fff4', b: '#5fc7bd' },
+  grapnel: { name: 'Grapnel', passive: 'Trails a line that lights whatever it cuts across.', act: 'Swing', hold: true, text: 'Hooks the nearest peg, swings round it, then flings itself away.', uses: 2, a: '#ffcf5a', b: '#a8641c' },
+  ghost: { name: 'Drowned pearl', passive: 'Slips through pegs and lights them on the way.', act: 'Surface', text: 'Turns solid with a pulse that lights pegs around it. The next one sends it back under.', uses: 3, a: '#d9fff4', b: '#5fc7bd' },
   blast: { name: 'Blastcap', passive: 'Handle gently.', act: 'Detonate', text: 'Lights every peg nearby, hits every creature nearby, throws itself upward.', uses: 1, a: '#ff6b4a', b: '#7a1420' },
-  coral: { name: 'Coral seed', passive: 'Wants to grow.', act: 'Grow', hold: true, text: 'Hold to lay a springy ledge behind it. Ledges kick pearls away and last four hits.', uses: 2, a: '#ff8fb0', b: '#c22d63' },
+  coral: { name: 'Coral seed', passive: 'Wants to grow.', act: 'Grow', hold: true, text: 'Lays a springy ledge behind it. Ledges kick pearls away and last four hits.', uses: 2, a: '#ff8fb0', b: '#c22d63' },
   gemini: { name: 'Gemini', passive: 'Two pearls on one cord. The cord lights any peg it sweeps.', act: 'Snap', text: 'Cuts the cord. Both halves tear off sideways through the pegs.', uses: 1, a: '#ffe28a', b: '#3fa7ff' },
-  nautilus: { name: 'Nautilus', passive: 'Falls out? Goes back to its mark.', act: 'Remember', text: 'First press leaves a mark. Second press bursts a twin out of it, charge and all.', uses: 2, a: '#ffe9cf', b: '#d8693a' },
+  nautilus: { name: 'Nautilus', passive: 'Falls out? Goes back to its mark.', act: 'Remember', text: 'Leaves a mark. The second time, a twin bursts out of the mark, charge and all.', uses: 2, a: '#ffe9cf', b: '#d8693a' },
   float: { name: 'Floatstone', passive: 'Light as breath.', act: 'Invert', text: 'Shoots upward like a cork, straight through the pegs, then falls again.', uses: 3, a: '#a8f0ff', b: '#2c86c9' },
   fry: { name: 'Lanternfry', passive: 'Drifts toward unlit pegs.', act: 'Dart', text: 'Streaks at the nearest creature, lighting pegs it passes through.', uses: 1, a: '#d6ff7a', b: '#3f9a4a' },
+  sapper: { name: 'Sapper', passive: 'Leaves a charge on every third peg it touches. Any left at the end go off by themselves.', act: 'Set off', text: 'Blows every charge it has laid, one after another.', uses: 2, a: '#ff9d3c', b: '#7a2b12' },
+  flare: { name: 'Flare', passive: 'The fuse is already lit.', act: 'Launch', text: 'Shoots straight up and bursts into six sparks. Each one blows up on the first thing it meets.', uses: 1, a: '#ff5fa8', b: '#5a1a6e' },
+  lode: { name: 'Lodestone', passive: 'Loose roe swirls around it.', act: 'Hurl', text: 'Throws every bead in the water at the creatures, plus a dozen of its own.', uses: 2, a: '#8fa4ff', b: '#27306e' },
+  storm: { name: 'Storm pearl', passive: 'Every fifth peg throws a spark to another.', act: 'Strike', text: 'Lightning runs from peg to peg and earths in the nearest creature with everything the pearl is carrying.', uses: 2, a: '#9ff0ff', b: '#1c4f86' },
 };
 
 export const INLAYS = {
@@ -26,18 +30,27 @@ export const INLAYS = {
   hot: { name: 'Hot hands', text: 'Pegs it lights stay hot. The next pearl to touch one sets it off.', c: '#ff5b2e' },
   spread: { name: 'Contagion', text: 'Lighting a special peg turns its nearest plain neighbour into the same kind.', c: '#ff79c8' },
   barb: { name: 'Barb', text: 'Hooks into the first creature it hits. That creature takes half of all damage dealt elsewhere.', c: '#e6e6e6' },
+  powder: { name: 'Black powder', text: 'Every eighth peg it touches blows up.', c: '#ff9a4a' },
+  longfuse: { name: 'Long fuse', text: 'When it falls out, the pegs it touched go off behind it, one after another.', c: '#ffc36b' },
+  shrapnel: { name: 'Shrapnel', text: 'Explosions it causes throw six beads that light every peg they hit.', c: '#ffd9a0' },
+  aftershock: { name: 'Aftershock', text: 'Anything it blows up blows up again a moment later.', c: '#ff7d5c' },
+  gills: { name: 'Gills', text: 'Finishing off a creature with it gives back 4 more air.', c: '#7fe0ff' },
+  sealegs: { name: 'Sea legs', text: 'It bounces off the sea floor once for every creature still standing, up to four.', c: '#a9f0b4' },
 };
 
 export const FIXTURES = {
   bumper: { name: 'Spring clam', text: 'Snaps shut and kicks pearls away. Each kick adds charge.', r: 0.85 },
   pipe: { name: 'Bilge pipe', text: 'Two ends. In one, out the other, at the same speed.', r: 0.8, pair: true },
   eddy: { name: 'Eddy', text: 'A whirlpool that bends every pearl passing by.', r: 0.55, reach: 3.4 },
-  flapper: { name: 'Flapper', text: 'A paddle that swats pearls upward each time you press the ability button.', r: 0.9 },
+  flapper: { name: 'Flapper', text: 'A paddle that swats falling pearls back up.', r: 0.9 },
   vent: { name: 'Vent', text: 'A column of hot water that carries pearls up.', r: 0.7 },
   net: { name: 'Trawl net', text: 'Catches a falling pearl once per shot and throws it back.', r: 0.4, w: 1.7 },
   prism: { name: 'Prism', text: 'Any pearl passing through becomes two. Once per pearl.', r: 0.75 },
   gong: { name: 'Gong', text: 'Once per shot, striking it lights pegs in a widening ring.', r: 0.8 },
   wheel: { name: 'Paddle wheel', text: 'Always turning. Bats pearls wherever it likes.', r: 0.4, arm: 1.6 },
+  barrel: { name: 'Powder keg', text: 'Blows up when a pearl hits it. Every pressure break loads it again.', r: 0.75 },
+  cannon: { name: 'Deck gun', text: 'Swallows a pearl and fires it at the nearest creature, straight through the pegs. Once per pearl.', r: 0.85 },
+  coil: { name: 'Storm coil', text: 'While pearls are in the water, it zaps three nearby pegs every second.', r: 0.6 },
 };
 
 export const OMENS = {
@@ -51,6 +64,13 @@ export const OMENS = {
   live: { name: 'Livewire', text: 'Each amber you light strings a wire to the last one. Wires light pegs and shock creatures.' },
   encore: { name: 'Encore', text: 'Every third drop, the previous pearl comes along.' },
   sleight: { name: 'Sleight', text: 'Swap mid-shot, once. The falling pearl becomes the next one and keeps its charge.' },
+  chain: { name: 'Chain reaction', text: 'Lit pegs caught in an explosion blow up too.' },
+  finale: { name: 'Grand finale', text: 'When a shot ends, the pegs still lit go off in a string of explosions.' },
+  minefield: { name: 'Minefield', text: 'Six more plain pegs turn into mines every turn.' },
+  hatch: { name: 'Open hatch', text: 'A full trough never waits. It tips in at once, up to three times a shot.' },
+  crowd: { name: 'Crowd surf', text: 'With five or more pearls in the water, any that fall get thrown back once.' },
+  nerves: { name: 'Bad nerves', text: 'When a creature dies, the nearest one is dazed.' },
+  shockwave: { name: 'Shockwave', text: 'Leftover damage from a kill hits every creature, not only the nearest.' },
 };
 
 export const PEGS = {
@@ -74,9 +94,10 @@ export const BELLS = [
 // Found over many dives. The number is how much total salvage reveals it.
 export const UNLOCKS = [
   ['core', 'nautilus', 2], ['fixture', 'prism', 4], ['inlay', 'hot', 5], ['omen', 'encore', 7],
-  ['core', 'float', 9], ['inlay', 'mirror', 11], ['omen', 'reckless', 13], ['fixture', 'gong', 15],
-  ['core', 'fry', 17], ['inlay', 'spread', 20], ['omen', 'live', 23], ['fixture', 'wheel', 26],
-  ['inlay', 'barb', 29], ['omen', 'sleight', 33],
+  ['core', 'storm', 8], ['core', 'float', 9], ['fixture', 'cannon', 10], ['inlay', 'mirror', 11],
+  ['omen', 'crowd', 12], ['omen', 'reckless', 13], ['fixture', 'gong', 15], ['inlay', 'longfuse', 16],
+  ['core', 'fry', 17], ['inlay', 'spread', 20], ['omen', 'live', 23], ['omen', 'shockwave', 25],
+  ['fixture', 'wheel', 26], ['inlay', 'barb', 29], ['omen', 'sleight', 33],
 ];
 
 export const ZONES = [
@@ -123,7 +144,7 @@ export const EVENTS = [
 export const pearlKey = (p) => p.cores.join('+');
 export function pearlName(p) {
   if (p.cores.length === 1) return CORES[p.cores[0]].name;
-  const w = { plain: 'Kicking', geode: 'Shattering', anchor: 'Iron', grapnel: 'Hooked', ghost: 'Drowned', blast: 'Volatile', coral: 'Growing', gemini: 'Twinned', nautilus: 'Remembering', float: 'Weightless', fry: 'Hungry' };
-  const n = { plain: 'pearl', geode: 'geode', anchor: 'anchor', grapnel: 'grapnel', ghost: 'ghost', blast: 'blastcap', coral: 'coral', gemini: 'gemini', nautilus: 'nautilus', float: 'floatstone', fry: 'lanternfry' };
+  const w = { plain: 'Kicking', geode: 'Shattering', anchor: 'Iron', grapnel: 'Hooked', ghost: 'Drowned', blast: 'Volatile', coral: 'Growing', gemini: 'Twinned', nautilus: 'Remembering', float: 'Weightless', fry: 'Hungry', sapper: 'Mined', flare: 'Lit', lode: 'Magnetic', storm: 'Charged' };
+  const n = { plain: 'pearl', geode: 'geode', anchor: 'anchor', grapnel: 'grapnel', ghost: 'ghost', blast: 'blastcap', coral: 'coral', gemini: 'gemini', nautilus: 'nautilus', float: 'floatstone', fry: 'lanternfry', sapper: 'sapper', flare: 'flare', lode: 'lodestone', storm: 'storm pearl' };
   return `${w[p.cores[0]]} ${n[p.cores[1]]}`;
 }
