@@ -1,0 +1,633 @@
+// The fight: physics, pegs, pearls, creatures and turns. No rendering here.
+// The view reads this state every frame and drains `events` for effects and sound.
+import { makeRng, clamp, lerp, hyp, segDist, segCross, inPoly, polyArea, TAU } from './util.js';
+import { CORES, FIXTURES } from './content.js';
+import { KINDS } from './creatures.js';
+import { buildPegs } from './layouts.js';
+
+export const HALF = 9, TOP = 9.6, BOT = -10.6, MUZZLE = { x: 0, y: 8.5 };
+export const PEG_R = 0.36, BALL_R = 0.33, G = 15, LAUNCH = 17, STEP = 1 / 240;
+const MAXV = 27;
+
+let uid = 1;
+
+export class World {
+  constructor(o) {
+    this.o = o;
+    this.rng = makeRng(o.seed);
+    this.zone = o.zone; this.tier = o.tier || 0;
+    this.air = o.air; this.maxAir = o.maxAir;
+    this.omens = new Set(o.omens || []);
+    this.wallL = -HALF; this.wallR = HALF;
+    this.t = 0; this.turn = 0; this.launches = 0; this.brass = 0;
+    this.events = []; this.timers = [];
+    this.balls = []; this.debris = []; this.ghosts = []; this.ledges = []; this.wires = []; this.inks = [];
+    this.cursor = { x: 0, y: 0 };
+    this.shot = null; this.lastPearl = null; this.stats = { dealt: 0, best: 0, pegs: 0 };
+    const built = buildPegs(this.rng, o.zone, o.board || {});
+    this.layout = built.name;
+    this.pegs = built.pegs.map((p, i) => ({ id: i, r: PEG_R, state: 'on', crust: 0, egg: 0, hot: false, blocked: false, touch: -9, ...p }));
+    this.fixtures = (o.fixtures || []).map((f) => ({ ...f, spin: 0, cool: -9, used: false, kick: -9 }));
+    this.creatures = [];
+    for (const c of o.creatures) this.addCreature(c.kind, c);
+    this.bag = this.rng.shuffle(o.satchel.map((p) => p));
+    this.queue = [];
+    this.fillQueue();
+    this.blockPegs();
+    this.phase = 'aim';
+    this.beginTurn(true);
+  }
+
+  has(id) { return this.omens.has(id); }
+  emit(type, data = {}) { this.events.push({ type, ...data }); }
+  after(s, fn) { this.timers.push({ at: this.t + s, fn }); }
+  living() { return this.creatures.filter((c) => !c.dead); }
+
+  // ── satchel ────────────────────────────────────────────────
+  fillQueue() {
+    while (this.queue.length < 3) {
+      if (!this.bag.length) this.bag = this.rng.shuffle(this.o.satchel.slice());
+      this.queue.push(this.bag.pop());
+    }
+  }
+  get current() { return this.queue[0]; }
+  swap() {
+    if (this.phase === 'aim') { [this.queue[0], this.queue[1]] = [this.queue[1], this.queue[0]]; this.emit('swap'); return true; }
+    if (this.phase === 'flight' && this.has('sleight') && !this.shot.slept && this.balls.length) {
+      this.shot.slept = true;
+      const next = this.queue.shift(); this.fillQueue();
+      const v = this.volley(next);
+      for (const b of this.balls) { b.volley = v; this.dress(b, next); this.emit('sleight', { x: b.x, y: b.y }); }
+      return true;
+    }
+    return false;
+  }
+
+  // ── creatures ──────────────────────────────────────────────
+  addCreature(kind, o = {}) {
+    const k = KINDS[kind];
+    const hp = Math.round((o.hp || k.hp) * (o.fixedHp ? 1 : this.o.hpScale || 1));
+    const c = { id: uid++, kind, k, x: o.x ?? 0, y: o.y ?? -7, bx: o.x ?? 0, by: o.y ?? -7, r: k.r, rT: k.r, hp, max: hp, t: this.rng() * 9, hitT: -9, touch: new Map(), dead: false, boss: !!k.boss, curl: 0, barb: false, intent: null };
+    if (k.init) k.init(this, c, o);
+    this.creatures.push(c);
+    return c;
+  }
+  bodies(c) { // cached for the current instant
+    if (c.bT === this.t && c.bs) return c.bs;
+    c.bT = this.t;
+    if (c.k.bodies) c.bs = c.k.bodies(this, c);
+    else { const o = (c.one ||= [{ part: 'body' }]); o[0].x = c.x; o[0].y = c.y; o[0].r = c.r; c.bs = o; }
+    return c.bs;
+  }
+  dmgScale(n) { return Math.round(n * (this.o.dmgScale || 1)); }
+
+  damage(c, amt, info = {}) {
+    if (c.dead || amt <= 0) return 0;
+    amt = Math.round(amt);
+    if (c.k.onDamage) amt = c.k.onDamage(this, c, amt, info);
+    const taken = Math.min(c.hp, amt);
+    c.hp -= amt; c.hitT = this.t;
+    this.stats.dealt += taken; if (this.shot) this.shot.dealt += taken;
+    this.stats.best = Math.max(this.stats.best, amt);
+    this.emit('damage', { c, n: amt, x: info.x ?? c.x, y: info.y ?? c.y, big: amt >= 20, src: info.src });
+    if (c.k.onHit) c.k.onHit(this, c, amt, info);
+    if (!info.echo) for (const d of this.living()) if (d !== c && d.barb && amt > 1) this.damage(d, Math.floor(amt / 2), { echo: true, src: 'barb' });
+    if (c.hp <= 0) this.kill(c);
+    return taken;
+  }
+  kill(c) {
+    if (c.dead) return;
+    c.dead = true; c.hp = 0; c.diedT = this.t;
+    if (c.k.onDie) c.k.onDie(this, c);
+    this.emit('die', { c, x: c.x, y: c.y });
+    if (!this.living().length && !this.over) { this.over = true; this.emit('lastKill', { x: c.x, y: c.y }); }
+  }
+  hurt(n, c) {
+    if (this.over) return;
+    this.air = Math.max(0, this.air - n);
+    this.emit('hurt', { n, c });
+    if (this.air <= 0) { this.over = true; this.phase = 'lost'; this.emit('lost', { c }); }
+  }
+  bite(c, n) { n = this.dmgScale(n); this.emit('bite', { c, n }); this.after(0.42, () => this.hurt(n, c)); }
+
+  // ── turns ──────────────────────────────────────────────────
+  beginTurn(first) {
+    this.turn++;
+    this.shot = null; this.wires.length = 0;
+    this.inks = this.inks.filter((k) => --k.turns > 0);
+    const open = this.pegs.filter((p) => !p.blocked);
+    if (!first && open.filter((p) => p.state === 'on').length < open.length * 0.34) this.refresh('tide');
+    if (!first) this.shuffleAmber();
+    for (const f of this.fixtures) f.used = false;
+    for (const c of this.living()) c.intent = c.k.plan(this, c);
+    this.phase = 'aim';
+    this.emit('turn', { first });
+  }
+  refresh(cause, x = 0, y = 0) {
+    let n = 0;
+    for (const p of this.pegs) if (p.state === 'gone' || (cause === 'bloom' && p.state === 'lit')) {
+      p.state = 'on'; p.hot = false; p.touch = this.t; p.backT = this.t + hyp(p.x - x, p.y - y) * 0.035; n++;
+    }
+    this.emit('refresh', { cause, x, y, n });
+  }
+  shuffleAmber() {
+    const on = this.pegs.filter((p) => p.state === 'on' && !p.blocked);
+    const amb = on.filter((p) => p.type === 'amber');
+    const lost = this.pegs.filter((p) => p.state === 'gone' && p.type === 'amber');
+    for (const p of [...amb, ...lost]) p.type = 'shell';
+    const pool = this.rng.shuffle(on.filter((p) => p.type === 'shell'));
+    for (let i = 0; i < Math.min(pool.length, Math.min(10, amb.length + lost.length)); i++) { pool[i].type = 'amber'; pool[i].backT = this.t; }
+  }
+  blockPegs() {
+    for (const p of this.pegs) {
+      p.blocked = false;
+      for (const f of this.fixtures) {
+        const F = FIXTURES[f.type], pad = p.r + 0.42;
+        const near = (x, y) => (F.w ? Math.abs(p.x - x) < F.w + pad && Math.abs(p.y - y) < F.r + pad : hyp(p.x - x, p.y - y) < (F.arm || F.r) + pad);
+        if (near(f.x, f.y) || (F.pair && near(f.x2, f.y2))) p.blocked = true;
+      }
+    }
+  }
+  canRig() { return this.launches === 0 && this.phase === 'aim'; }
+  moveFixture(i, x, y, end) {
+    const f = this.fixtures[i];
+    x = clamp(x, -7.9, 7.9); y = clamp(y, -5, 6.6);
+    if (end) { f.x2 = x; f.y2 = y; } else { f.x = x; f.y = y; }
+    this.blockPegs();
+  }
+
+  // ── launching ──────────────────────────────────────────────
+  aimTo(x, y) { return clamp(Math.atan2(x - MUZZLE.x, -(y - MUZZLE.y)), -1.52, 1.52); } // angle from straight down
+  volley(pearl) {
+    const list = [];
+    const uses = pearl.cores.map((c) => CORES[c].uses);
+    for (let i = 0; i < Math.max(...uses); i++) pearl.cores.forEach((c, k) => { if (i < uses[k]) list.push(c); });
+    const v = { pearl, abilities: list, i: 0, hold: null, pegs: 0 };
+    if (this.shot) this.shot.volleys.push(v);
+    return v;
+  }
+  dress(b, pearl) {
+    b.pearl = pearl;
+    b.cores = new Set(pearl.cores); b.inlays = new Set(pearl.inlays);
+    b.r = b.cores.has('anchor') ? BALL_R * 1.18 : BALL_R;
+    b.under = b.cores.has('ghost'); b.gs = 1; b.slam = false; b.dart = 0; b.tether = null;
+    return b;
+  }
+  makeBall(pearl, volley, o) {
+    return this.dress({ id: uid++, x: 0, y: 0, vx: 0, vy: 0, charge: 0, volley, path: [], pathT: 0, stuck: 0, hits: 0, touch: new Map(), cool: new Map(), born: this.t, wall: false, ...o }, pearl);
+  }
+  launch(angle) {
+    if (this.phase !== 'aim') return false;
+    this.phase = 'flight'; this.launches++;
+    this.shot = { mult: 1, pegs: 0, loose: 0, spill: 0, pour: 0, dealt: 0, volleys: [], t: 0, amber: null, record: [], mirror: false, slept: false, blooms: 0 };
+    const pearl = this.queue.shift(); this.fillQueue();
+    this.send(pearl, angle);
+    if (this.has('encore') && this.launches % 3 === 0 && this.lastPearl) { this.send(this.lastPearl, clamp(angle + (angle > 0 ? -0.16 : 0.16), -1.5, 1.5)); this.emit('encore'); }
+    this.lastPearl = pearl;
+    return true;
+  }
+  send(pearl, angle) {
+    const v = this.volley(pearl), s = Math.sin(angle), c = Math.cos(angle);
+    const mk = (off) => this.makeBall(pearl, v, { x: MUZZLE.x + s * 0.9 + c * off, y: MUZZLE.y - c * 0.9 + s * off, vx: s * LAUNCH, vy: -c * LAUNCH });
+    if (pearl.cores.includes('gemini')) { const a = mk(-0.6), b = mk(0.6); a.link = b; b.link = a; this.balls.push(a, b); }
+    else this.balls.push(mk(0));
+    if (pearl.inlays.includes('mirror')) this.shot.mirror = true;
+    this.emit('launch', { pearl, angle });
+  }
+  reckless(angle) {
+    if (this.phase !== 'flight' || !this.has('reckless') || this.over || this.air <= 3 || this.balls.length > 24 || !this.balls.length) return false;
+    this.air -= 3; this.emit('paid', { n: 3 });
+    const pearl = this.queue.shift(); this.fillQueue(); this.lastPearl = pearl;
+    this.send(pearl, angle);
+    return true;
+  }
+
+  // ── the ability button ─────────────────────────────────────
+  press() {
+    if (this.phase !== 'flight') return;
+    for (const f of this.fixtures) if (f.type === 'flapper') { f.kick = this.t; this.emit('flap', { x: f.x, y: f.y }); }
+    for (const v of this.shot.volleys) {
+      const balls = this.balls.filter((b) => b.volley === v);
+      if (!balls.length || v.i >= v.abilities.length) continue;
+      const id = v.abilities[v.i++];
+      if (id === 'grapnel' || id === 'coral') v.hold = id;
+      this.emit('ability', { id, x: balls[0].x, y: balls[0].y });
+      for (const b of balls) ABILITY[id](this, b);
+    }
+  }
+  release() {
+    if (!this.shot) return;
+    for (const v of this.shot.volleys) {
+      if (v.hold === 'grapnel') for (const b of this.balls) if (b.volley === v && b.tether) {
+        b.tether = null; const sp = hyp(b.vx, b.vy) || 1, k = clamp(sp * 1.25, 9, 21) / sp; b.vx *= k; b.vy *= k; this.emit('fling', { x: b.x, y: b.y });
+      }
+      v.hold = null;
+    }
+  }
+  nextAbility() {
+    if (!this.shot) return null;
+    for (const v of this.shot.volleys) if (v.i < v.abilities.length && this.balls.some((b) => b.volley === v)) return v.abilities[v.i];
+    return null;
+  }
+
+  // ── pegs ───────────────────────────────────────────────────
+  light(p, b, cause) {
+    if (p.state !== 'on' || p.blocked) return false;
+    const s = this.shot; if (!s) return false;
+    if (p.crust > 0) {
+      p.crust = 0; this.emit('crack', { x: p.x, y: p.y });
+      if (!this.has('farmer')) return false;
+      this.give(b, 4);
+    }
+    p.state = 'lit'; p.litT = this.t; s.pegs++; this.stats.pegs++;
+    if (b && b.inlays?.has('hot')) p.hot = true;
+    this.give(b, 1);
+    if (p.egg) { p.egg = 0; this.give(b, 2); this.emit('eggPop', { x: p.x, y: p.y }); }
+    this.emit('peg', { p, x: p.x, y: p.y, n: s.pegs, kind: p.type, cause });
+    if (b && b.inlays?.has('spread') && p.type !== 'shell' && this.pegs.filter((q) => q.type === p.type).length < { amber: 10, bloom: 3, mine: 8, brass: 12 }[p.type]) {
+      const near = this.near(p.x, p.y, 4, (q) => q.state === 'on' && q.type === 'shell' && q !== p)[0];
+      if (near) { near.type = p.type; near.backT = this.t; this.emit('arc', { a: { x: p.x, y: p.y }, b: { x: near.x, y: near.y }, tint: 'spread' }); }
+    }
+    if (p.type === 'amber') {
+      s.mult++; this.emit('mult', { x: p.x, y: p.y, n: s.mult });
+      if (this.has('live') && s.amber && s.amber !== p) this.wire(s.amber, p, b);
+      s.amber = p;
+    } else if (p.type === 'bloom') { p.type = 'shell'; if (s.blooms++ < 4) this.after(0.05, () => { this.refresh('bloom', p.x, p.y); this.moveBloom(p); }); }
+    else if (p.type === 'mine') { if (p.fired !== this.launches) { p.fired = this.launches; this.after(0.03, () => this.explode(p.x, p.y, 2.5, b, 6)); } }
+    else if (p.type === 'brass') { this.brass += 2; this.emit('coin', { x: p.x, y: p.y, n: 2 }); }
+    if (b && b.volley && !cause) {
+      b.volley.pegs++;
+      if (b.inlays.has('skip') && b.volley.pegs % 7 === 0) { b.vy = Math.max(b.vy, 0) + 14; b.skipT = this.t; this.emit('skip', { x: b.x, y: b.y }); }
+      if (b.inlays.has('static') && b.wall) {
+        b.wall = false;
+        for (const q of this.near(p.x, p.y, 5, (q) => q.state === 'on' && q !== p).slice(0, 4)) { this.emit('arc', { a: { x: p.x, y: p.y }, b: { x: q.x, y: q.y } }); this.light(q, b, 'arc'); }
+      }
+    }
+    return true;
+  }
+  moveBloom(old) { const q = this.rng.pick(this.pegs.filter((p) => p !== old && p.state === 'on' && p.type === 'shell' && !p.blocked) || []); if (q) { q.type = 'bloom'; q.backT = this.t; } }
+  give(b, n) { if (b && !b.gone) b.charge += n; else if (this.shot) this.shot.loose += n; }
+  near(x, y, r, f) { return this.pegs.filter((q) => !q.blocked && hyp(q.x - x, q.y - y) < r && f(q)).sort((a, b) => hyp(a.x - x, a.y - y) - hyp(b.x - x, b.y - y)); }
+  burst(p, b) { p.state = 'gone'; this.emit('burst', { x: p.x, y: p.y, kind: p.type }); if (p.hot) { p.hot = false; this.explode(p.x, p.y, 1.7, b, 3); } }
+  wire(a, z, b) {
+    this.wires.push({ ax: a.x, ay: a.y, bx: z.x, by: z.y }); this.emit('wire', { a, b: z });
+    for (const q of this.pegs) if (q.state === 'on' && !q.blocked && segDist(q.x, q.y, a.x, a.y, z.x, z.y).d < 0.55) this.light(q, b, 'wire');
+    for (const c of this.living()) if (this.bodies(c).some((o) => segDist(o.x, o.y, a.x, a.y, z.x, z.y).d < o.r)) this.damage(c, 6, { src: 'wire' });
+  }
+  explode(x, y, r, b, dmg = 0, deliver = 0) {
+    if (!this.shot) return;
+    this.emit('explode', { x, y, r });
+    for (const p of this.near(x, y, r + PEG_R, (q) => q.state === 'on')) this.light(p, b, 'blast');
+    for (const o of this.balls) { const d = hyp(o.x - x, o.y - y); if (d < r + 0.4 && o !== b) { const k = 11; o.vx += ((o.x - x) / (d || 1)) * k; o.vy += Math.abs((o.y - y) / (d || 1)) * k * 0.6 + 5; } }
+    if (b && this.balls.includes(b) && hyp(b.x - x, b.y - y) < r + 0.5) { const dx = b.x - x || 0.01; b.vx += Math.sign(dx) * 3; b.vy = Math.max(b.vy, 0) + 11; }
+    for (const c of this.living()) {
+      const hit = this.bodies(c).some((o) => hyp(o.x - x, o.y - y) < r + o.r);
+      if (hit) this.damage(c, deliver || dmg, { src: 'blast', pierce: true });
+    }
+  }
+  lasso(b) {
+    const P = b.path, n = P.length; if (n < 12) return;
+    const a = P[n - 2], z = P[n - 1];
+    for (let i = n - 9; i > 0; i--) {
+      if (P[i].cut) return;
+      if (segCross(P[i - 1], P[i], a, z)) {
+        const poly = P.slice(i - 1).map((q) => ({ x: q.x, y: q.y }));
+        if (polyArea(poly) > 1.6) {
+          this.emit('lasso', { poly });
+          for (const p of this.pegs) if (p.state === 'on' && !p.blocked && inPoly(p.x, p.y, poly)) this.light(p, b, 'lasso');
+        }
+        b.path = [{ x: b.x, y: b.y }];
+        return;
+      }
+    }
+  }
+
+  // ── per-pearl physics. `dry` pearls are for the aiming line. ─
+  stepBall(b, dt) {
+    const dry = b.dry, t = this.t;
+    // Nothing stays up forever: after 24 seconds a pearl sinks through everything.
+    if (!dry && (t - b.born > 24 || this.shot.t > 30)) { b.tether = null; b.vx *= 0.98; b.vy = Math.max(-18, b.vy - G * dt * 1.5); b.x = clamp(b.x + b.vx * dt, this.wallL + b.r, this.wallR - b.r); b.y += b.vy * dt; b.mark = null; b.returned = true; return; }
+    let gx = 0, gy = -G * b.gs * (b.under ? 0.72 : 1);
+    if (b.gsT && t > b.gsT) { b.gs = 1; b.gsT = 0; }
+    if (!dry && this.has('tilt')) gx += clamp((this.cursor.x - b.x) / 5, -1, 1) * 10;
+    for (const f of this.fixtures) {
+      if (f.type === 'eddy') {
+        const dx = f.x - b.x, dy = f.y - b.y, d = hyp(dx, dy), R = FIXTURES.eddy.reach;
+        if (d < R && d > 0.05) { const k = 34 * (1 - d / R) + 5; gx += (dx / d) * k - (dy / d) * k * 0.35; gy += (dy / d) * k + (dx / d) * k * 0.35; }
+      } else if (f.type === 'vent' && Math.abs(b.x - f.x) < 0.95 && b.y > f.y && b.y < f.y + 6.5) gy += 46 * (1 - (b.y - f.y) / 6.5);
+    }
+    if (b.cores.has('fry') && !b.dart && !dry) {
+      const q = this.near(b.x, b.y, 4.2, (p) => p.state === 'on')[0];
+      if (q) { const dx = q.x - b.x, dy = q.y - b.y, d = hyp(dx, dy) || 1; gx += (dx / d) * 15; gy += (dy / d) * 9; }
+    }
+    let drag = 0.06;
+    for (const c of this.creatures) if (!c.dead && c.k.drag) drag += c.k.drag(this, c, b);
+    if (b.slam) { b.vx = 0; b.vy = -25; gx = gy = 0; drag = 0; }
+    if (b.dart) {
+      const c = this.creatures.find((k) => k.id === b.dart && !k.dead);
+      if (!c || t > b.dartT) b.dart = 0;
+      else { const o = this.bodies(c)[0], dx = o.x - b.x, dy = o.y - b.y, d = hyp(dx, dy) || 1; b.vx = (dx / d) * 22; b.vy = (dy / d) * 22; gx = gy = 0; }
+    }
+    b.vx += gx * dt; b.vy += gy * dt;
+    const kd = 1 - drag * dt; b.vx *= kd; b.vy *= kd;
+    const sp = hyp(b.vx, b.vy); if (sp > MAXV) { b.vx *= MAXV / sp; b.vy *= MAXV / sp; }
+    b.x += b.vx * dt; b.y += b.vy * dt;
+
+    if (b.tether) {
+      const T = b.tether, dx = b.x - T.x, dy = b.y - T.y, d = hyp(dx, dy) || 1;
+      if (d > T.len) { const nx = dx / d, ny = dy / d; b.x = T.x + nx * T.len; b.y = T.y + ny * T.len; const vr = b.vx * nx + b.vy * ny; if (vr > 0) { b.vx -= vr * nx; b.vy -= vr * ny; } }
+      const s2 = hyp(b.vx, b.vy); if (s2 < 15 && s2 > 0.5) { b.vx *= 1 + 1.4 * dt; b.vy *= 1 + 1.4 * dt; }
+      if ((T.t -= dt) <= 0) b.tether = null;
+    }
+    if (b.link && !b.gone && !b.link.gone) {
+      const o = b.link, dx = o.x - b.x, dy = o.y - b.y, d = hyp(dx, dy) || 1;
+      if (d > 2.9) { const k = (d - 2.9) * 46 * dt; b.vx += (dx / d) * k; b.vy += (dy / d) * k; }
+      if (b.id < o.id && d < 7 && !dry) for (const p of this.pegs) if (p.state === 'on' && !p.blocked && segDist(p.x, p.y, b.x, b.y, o.x, o.y).d < p.r) this.light(p, b, 'cord');
+    }
+
+    // walls and ceiling
+    const L = this.wallL + b.r, R = this.wallR - b.r;
+    if (this.has('open')) {
+      const w = this.wallR - this.wallL;
+      if (b.x < this.wallL) { b.x += w; this.cut(b); if (b.link) b.link.x += w; if (!dry) this.emit('wrap', { x: b.x, y: b.y }); }
+      else if (b.x > this.wallR) { b.x -= w; this.cut(b); if (b.link) b.link.x -= w; if (!dry) this.emit('wrap', { x: b.x, y: b.y }); }
+    } else if (b.x < L || b.x > R) {
+      const s = b.x < L ? 1 : -1; b.x = s > 0 ? L : R; if (b.vx * s < 0) { const v = Math.abs(b.vx); b.vx = s * v * 0.82; b.wall = true; if (!dry && v > 2) this.emit('wall', { x: b.x, y: b.y, v, s }); }
+    }
+    if (b.y > TOP - b.r) { b.y = TOP - b.r; if (b.vy > 0) b.vy *= -0.6; if (b.gs < 0) b.gs = 1; }
+
+    // fixtures
+    for (let i = 0; i < this.fixtures.length; i++) this.touchFixture(b, this.fixtures[i], i, dry);
+    if (b.split) return;
+
+    // coral ledges
+    for (const l of this.ledges) {
+      if (t - l.t < 0.35 && !dry) continue;
+      if (Math.abs(b.x - l.ax) > 1.2 || Math.abs(b.y - l.ay) > 1.2) continue;
+      const s = segDist(b.x, b.y, l.ax, l.ay, l.bx, l.by), min = b.r + 0.13;
+      if (s.d < min && !b.slam) this.bounce(b, (b.x - s.cx) / (s.d || 1), (b.y - s.cy) / (s.d || 1), min - s.d, 0.72);
+    }
+    if (!dry && b.volley?.hold === 'coral') this.growCoral(b);
+
+    // pegs
+    const halo = b.inlays.has('halo') && !dry;
+    for (const p of this.pegs) {
+      if (p.state === 'gone' || p.blocked) continue;
+      const dx = b.x - p.x, dy = b.y - p.y;
+      if (dx > 1.5 || dx < -1.5 || dy > 1.5 || dy < -1.5) continue;
+      const d = hyp(dx, dy), min = b.r + p.r;
+      if (halo && p.state === 'on' && d < min + 0.5) this.light(p, b, 'halo');
+      if (d >= min) continue;
+      const through = b.slam || b.dart || b.under || (b.tether && !dry);
+      if (dry) { if (!through) { this.bounce(b, dx / (d || 1), dy / (d || 1), min - d, 0.74); b.struck = (b.struck || 0) + 1; } continue; }
+      const last = b.touch.get(p.id) ?? -9; b.touch.set(p.id, t);
+      if (p.state === 'on') { this.light(p, b); if (b.cores.has('anchor') && p.state === 'lit') { this.give(b, 1); this.burst(p, b); } }
+      else if (p.hot && p.litT < this.shot.t0) this.burst(p, b);
+      else if (t - last > 0.1 && !b.under) this.burst(p, b);
+      if (!through && b.skipT !== t) {
+        if (b.cores.has('anchor')) { const k = 0.93; b.vx = b.vx * k + (dx / (d || 1)) * 1.1; b.vy *= k; }
+        else this.bounce(b, dx / (d || 1), dy / (d || 1), min - d, 0.74);
+      }
+    }
+
+    // creatures
+    for (const c of this.creatures) if (!c.dead) for (const o of this.bodies(c)) {
+      const dx = b.x - o.x, dy = b.y - o.y, d = hyp(dx, dy), min = b.r + o.r;
+      if (d >= min) continue;
+      if (dry) { b.struck = 9; return; }
+      this.strike(b, c, o, dx / (d || 1), dy / (d || 1), min - d);
+      break;
+    }
+    if (dry) return;
+
+    // trail bookkeeping
+    if ((b.pathT -= dt) <= 0) {
+      b.pathT = 1 / 60; b.path.push({ x: b.x, y: b.y }); if (b.path.length > 420) b.path.shift();
+      if (this.shot.mirror && b.volley === this.shot.volleys[0] && this.balls[0] === b) this.shot.record.push({ x: b.x, y: b.y });
+      if (this.has('lasso')) this.lasso(b);
+    }
+    // anything wedged gets worked loose
+    if (hyp(b.vx, b.vy) < 1.3 && !b.tether) b.stuck += dt; else b.stuck = Math.max(0, b.stuck - dt * 2);
+    if (b.stuck > 0.55) { b.stuck = 0; const q = this.near(b.x, b.y, 1.2, (p) => p.state !== 'gone'); for (const p of q) { if (p.state === 'on') this.light(p, b); if (p.state === 'lit') this.burst(p, b); } b.vx += this.rng.range(-5, 5); b.vy += 5; }
+  }
+  cut(b) { b.path.push({ x: b.x, y: b.y, cut: true }); b.warped = this.t; }
+  bounce(b, nx, ny, depth, e) {
+    b.x += nx * depth; b.y += ny * depth;
+    const vn = b.vx * nx + b.vy * ny;
+    if (vn < 0) { b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny; }
+    return -vn;
+  }
+  growCoral(b) {
+    const v = b.volley; if (v.grown > 26) { v.hold = null; return; }
+    const q = b.seed;
+    if (!q) { b.seed = { x: b.x, y: b.y }; return; }
+    const d = hyp(b.x - q.x, b.y - q.y);
+    if (d > 3) { b.seed = { x: b.x, y: b.y }; return; }
+    if (d > 0.42) { this.ledges.push({ ax: q.x, ay: q.y, bx: b.x, by: b.y, t: this.t }); if (this.ledges.length > 110) this.ledges.shift(); this.emit('grow', { x: b.x, y: b.y }); v.grown = (v.grown || 0) + d; b.seed = { x: b.x, y: b.y }; }
+  }
+
+  touchFixture(b, f, i, dry) {
+    const F = FIXTURES[f.type], t = this.t, dx = b.x - f.x, dy = b.y - f.y, d = hyp(dx, dy), min = b.r + F.r;
+    const cool = b.cool?.get(i) ?? -9;
+    switch (f.type) {
+      case 'bumper':
+        if (d < min) { const nx = dx / (d || 1), ny = dy / (d || 1); this.bounce(b, nx, ny, min - d, 0.5); const s = hyp(b.vx, b.vy) || 1, k = Math.max(16.5, s) / s; b.vx = lerp(b.vx * k, nx * 16.5, 0.6); b.vy = lerp(b.vy * k, ny * 16.5, 0.6); if (!dry) { f.kick = t; if (t - cool > 0.12) this.give(b, 2); b.cool.set(i, t); this.emit('bumper', { x: f.x, y: f.y, i }); } }
+        break;
+      case 'pipe': {
+        if (t - cool < 0.35 && !dry) break; if (dry && b.piped > 0) { b.piped -= STEP; break; }
+        const d2 = hyp(b.x - f.x2, b.y - f.y2), go = d < 0.72 ? 1 : d2 < 0.72 ? 2 : 0;
+        if (go) { const ox = go === 1 ? f.x2 : f.x, oy = go === 1 ? f.y2 : f.y; if (!dry) this.emit('pipe', { x: b.x, y: b.y, x2: ox, y2: oy }); b.x = ox; b.y = oy; if (dry) b.piped = 0.35; else { b.cool.set(i, t); this.cut(b); } }
+        break;
+      }
+      case 'flapper':
+        if (!dry && t - f.kick < 0.16 && hyp(dx, dy) < 2.3 && dy > -0.9 && t - cool > 0.3) { b.cool.set(i, t); b.vy = 19; b.vx = b.vx * 0.3 + dx * 2.4; b.slam = false; this.give(b, 1); this.emit('swat', { x: b.x, y: b.y }); }
+        else if (Math.abs(dx) < 1.35 && Math.abs(dy) < b.r + 0.16) this.bounce(b, 0, dy >= 0 ? 1 : -1, b.r + 0.16 - Math.abs(dy), 0.45);
+        break;
+      case 'net':
+        if (!f.used && Math.abs(dx) < F.w && Math.abs(dy) < 0.45 && b.vy < 0) { b.vy = 18; b.vx *= 0.6; b.slam = false; if (!dry) { f.used = true; f.kick = t; this.emit('net', { x: b.x, y: f.y }); } }
+        break;
+      case 'prism':
+        if (!dry && d < min && !b.prismed?.has(i) && this.balls.length < 26) {
+          const set = new Set(b.prismed || []); set.add(i); b.prismed = set;
+          const s = hyp(b.vx, b.vy), a = Math.atan2(b.vy, b.vx), n = this.makeBall(b.pearl, b.volley, { x: b.x, y: b.y, vx: Math.cos(a + 0.35) * s, vy: Math.sin(a + 0.35) * s, charge: b.charge, prismed: new Set(set), shard: b.shard, wall: b.wall });
+          if (b.shard) n.r = b.r; b.vx = Math.cos(a - 0.35) * s; b.vy = Math.sin(a - 0.35) * s; n.under = b.under;
+          this.fresh.push(n); f.kick = t; this.emit('prism', { x: f.x, y: f.y });
+        }
+        break;
+      case 'gong':
+        if (d < min) { this.bounce(b, dx / (d || 1), dy / (d || 1), min - d, 0.85); if (!dry && !f.used) { f.used = true; f.kick = t; this.emit('gong', { x: f.x, y: f.y }); for (const p of this.near(f.x, f.y, 4.6, (q) => q.state === 'on')) this.after(hyp(p.x - f.x, p.y - f.y) * 0.09, () => this.light(p, b, 'gong')); } }
+        break;
+      case 'wheel': {
+        const a0 = this.t * 2.1;
+        for (let k = 0; k < 3; k++) {
+          const a = a0 + (k * TAU) / 3, ex = f.x + Math.cos(a) * F.arm, ey = f.y + Math.sin(a) * F.arm, s = segDist(b.x, b.y, f.x, f.y, ex, ey), m = b.r + 0.15;
+          if (s.d < m) { this.bounce(b, (b.x - s.cx) / (s.d || 1), (b.y - s.cy) / (s.d || 1), m - s.d, 0.7); b.vx += -Math.sin(a) * s.t * 7; b.vy += Math.cos(a) * s.t * 7; if (!dry && t - cool > 0.2) { b.cool.set(i, t); this.give(b, 1); this.emit('clack', { x: b.x, y: b.y }); } }
+        }
+        break;
+      }
+    }
+  }
+
+  strike(b, c, o, nx, ny, depth) {
+    const t = this.t, last = c.touch.get(b.id) ?? -9;
+    const slam = b.slam, vn = this.bounce(b, nx, ny, depth, 0.9);
+    const s = hyp(b.vx, b.vy) || 1, want = Math.max(6, 14.5 * Math.pow(0.9, b.hits));
+    if (s < want) { b.vx *= want / s; b.vy *= want / s; }
+    if (ny > 0.2 && b.vy < want * 0.6) b.vy = want * 0.75;
+    b.slam = false; b.dart = 0; b.tether = null;
+    if (t - last < 0.14) return;
+    c.touch.set(b.id, t); b.hits++;
+    if (b.inlays.has('barb') && !c.barb && !b.barbed) { b.barbed = true; c.barb = true; this.emit('barb', { c, x: b.x, y: b.y }); }
+    const mod = c.k.mod ? c.k.mod(this, c, o, nx, ny, b) : 1;
+    const mult = this.shot.mult;
+    if (mod === 0 && !slam) { this.damage(c, 1, { x: b.x, y: b.y, part: o.part, src: 'chip' }); this.emit('clank', { x: b.x, y: b.y, c }); return; }
+    const raw = Math.max(1, Math.round(b.charge * mult * (slam ? Math.max(1, mod) : mod)));
+    const before = c.hp;
+    this.damage(c, raw, { x: b.x, y: b.y, part: o.part, b, src: 'pearl', nx, ny });
+    // A pearl only spends what the creature could take. The rest stays on board.
+    b.charge = c.dead && raw > before ? Math.floor((raw - before) / mult) : 0;
+    this.emit('deliver', { x: b.x, y: b.y, n: raw, c, v: vn });
+    if (this.has('second') && raw >= 20 && b.volley.i > 0) { b.volley.i--; this.emit('second', { x: b.x, y: b.y }); }
+    if (b.inlays.has('hatch') && !b.hatched && !b.small) {
+      b.hatched = true;
+      const base = { cores: ['plain'], inlays: [] };
+      for (const k of [-1, 0, 1]) { const n = this.makeBall(base, { pearl: base, abilities: [], i: 0, pegs: 0 }, { x: b.x + k * 0.3, y: b.y + 0.4, vx: k * 6 + b.vx * 0.2, vy: 15, small: true }); n.r = 0.2; this.fresh.push(n); }
+      this.emit('hatch', { x: b.x, y: b.y });
+    }
+  }
+
+  exitBall(b) {
+    if (b.volley.i > 0 && b.mark) { this.recall(b); return false; }
+    if (b.inlays.has('ticket') && !b.returned) { b.returned = true; b.y = TOP - 0.6; b.vy = -4; b.vx *= 0.4; b.slam = false; b.gs = 1; this.cut(b); this.emit('ticket', { x: b.x, y: b.y }); return false; }
+    b.gone = true; if (b.link) b.link.link = null;
+    if (b.inlays.has('pour')) this.shot.pour += b.charge; else this.shot.spill += b.charge;
+    this.emit('out', { x: b.x, y: BOT, charge: b.charge });
+    return true;
+  }
+  recall(b) { const m = b.mark; b.mark = null; this.emit('recall', { x: b.x, y: b.y, x2: m.x, y2: m.y }); b.x = m.x; b.y = m.y; b.vx = m.vx; b.vy = m.vy; b.slam = false; this.cut(b); b.volley.i = Math.max(b.volley.i, b.volley.abilities.lastIndexOf('nautilus') + 1); }
+
+  endShot() {
+    this.phase = 'resolve';
+    const s = this.shot, alive = this.living();
+    let wait = 0.35;
+    const spill = Math.floor((s.spill * 0.5 + s.loose) * s.mult), pour = Math.floor(s.pour * s.mult);
+    if (alive.length && pour > 0) { this.emit('pour', { n: pour }); this.after(0.3, () => { for (const c of this.living()) this.damage(c, pour, { src: 'pour' }); }); wait += 0.6; }
+    if (alive.length && spill > 0) { const c = this.rng.pick(alive); this.emit('wash', { c, n: spill }); this.after(0.3, () => this.damage(c, spill, { src: 'wash' })); wait += 0.35; }
+    const lit = this.pegs.filter((p) => p.state === 'lit' && !p.hot).sort((a, b) => a.litT - b.litT);
+    lit.forEach((p, i) => this.after(0.12 + i * Math.min(0.022, 0.7 / lit.length), () => {
+      if (p.state !== 'lit') return;
+      p.state = 'gone'; this.emit('fade', { x: p.x, y: p.y, i, kind: p.type });
+      if (this.has('domino')) this.debris.push({ id: uid++, x: p.x, y: p.y, vx: this.rng.range(-2.5, 2.5), vy: 2, r: 0.3, hits: 0 });
+    }));
+    this.after(Math.max(wait, 0.2 + Math.min(lit.length * 0.022, 0.7)), () => this.settle());
+  }
+  settle() {
+    if (this.debris.length) { this.after(0.1, () => this.settle()); return; }
+    if (this.over) return this.finish();
+    this.phase = 'enemy';
+    const list = this.living(); let k = 0;
+    const next = () => {
+      if (this.over) return this.finish();
+      const c = list[k++];
+      if (!c) { this.after(0.15, () => (this.over ? this.finish() : this.beginTurn())); return; }
+      if (c.dead) return next();
+      const dur = c.k.act(this, c, c.intent) ?? 0.7;
+      this.emit('act', { c, intent: c.intent });
+      this.after(dur, next);
+    };
+    this.after(0.2, next);
+  }
+  finish() { if (this.air > 0 && this.phase !== 'won') { this.phase = 'won'; this.emit('won'); } }
+
+  // ── clock ──────────────────────────────────────────────────
+  step(dt) {
+    this.t += dt;
+    if (this.timers.length) {
+      if (this.timers.some((q) => q.at <= this.t)) { const due = this.timers.filter((q) => q.at <= this.t); this.timers = this.timers.filter((q) => q.at > this.t); for (const q of due.sort((a, b) => a.at - b.at)) q.fn(); }
+    }
+    for (const p of this.pegs) if (p.orbit) { const o = p.orbit; o.a += o.spin * dt * 0.6; p.x = o.cx + Math.cos(o.a) * o.r; p.y = o.cy + Math.sin(o.a) * o.r; }
+    if (this.canRig() && this.fixtures.length && this.pegs.some((p) => p.orbit)) this.blockPegs();
+    for (const c of this.creatures) if (!c.dead) { c.t += dt; c.r += (c.rT - c.r) * Math.min(1, dt * 7); if (c.k.step) c.k.step(this, c, dt); else { c.x = c.bx + Math.sin(c.t * 0.7) * 0.25; c.y = c.by + Math.sin(c.t * 1.3) * 0.12; } }
+    for (const d of this.debris) {
+      d.vy -= G * dt; d.x += d.vx * dt; d.y += d.vy * dt;
+      if (Math.abs(d.x) > HALF - d.r) { d.vx *= -0.7; d.x = clamp(d.x, -HALF + d.r, HALF - d.r); }
+      for (const p of this.pegs) if (p.state === 'on' && !p.blocked) { const dx = d.x - p.x, dy = d.y - p.y, q = hyp(dx, dy); if (q < p.r + d.r) { this.light(p, null, 'rivet'); this.bounce(d, dx / (q || 1), dy / (q || 1), p.r + d.r - q, 0.45); if (p.state === 'lit') { this.after(0.15, () => { if (p.state === 'lit') { p.state = 'gone'; this.emit('fade', { x: p.x, y: p.y, i: 0, kind: p.type }); this.debris.push({ id: uid++, x: p.x, y: p.y, vx: this.rng.range(-2, 2), vy: 1, r: 0.3, hits: 0 }); } }); } } }
+      for (const c of this.living()) for (const o of this.bodies(c)) if (!d.dead && hyp(d.x - o.x, d.y - o.y) < o.r + d.r) { d.dead = true; this.damage(c, 2, { x: d.x, y: d.y, src: 'rivet' }); }
+      if (d.y < BOT) d.dead = true;
+    }
+    if (this.debris.length) this.debris = this.debris.filter((d) => !d.dead);
+    if (this.phase !== 'flight') return;
+
+    const s = this.shot; s.t += dt; if (s.t0 === undefined) s.t0 = this.t;
+    this.fresh ||= [];
+    for (const b of this.balls) {
+      if (b.gone) continue;
+      this.stepBall(b, dt);
+      if (b.split) b.gone = true;
+      else if (b.y < BOT) this.exitBall(b);
+    }
+    if (this.fresh.length) { this.balls.push(...this.fresh); this.fresh = []; }
+    if (this.balls.some((b) => b.gone)) this.balls = this.balls.filter((b) => !b.gone);
+    for (const g of this.ghosts) {
+      for (let k = 0; k < 1; k++) g.i += dt * 60 * 1.5;
+      const q = g.path[Math.min(g.path.length - 1, Math.floor(g.i))]; g.x = q.x; g.y = q.y;
+      for (const p of this.pegs) if (p.state === 'on' && !p.blocked && hyp(p.x - q.x, p.y - q.y) < 0.72) this.light(p, g, 'mirror');
+      for (const c of this.living()) if (g.charge > 0 && this.bodies(c).some((o) => hyp(o.x - q.x, o.y - q.y) < o.r + 0.3)) { const n = g.charge * s.mult; g.charge = 0; this.damage(c, n, { x: q.x, y: q.y, src: 'mirror' }); this.emit('deliver', { x: q.x, y: q.y, n, c, v: 9 }); }
+      if (g.i >= g.path.length - 1) { g.gone = true; s.loose += g.charge; }
+    }
+    if (this.ghosts.length) this.ghosts = this.ghosts.filter((g) => !g.gone);
+    if (!this.balls.length && !this.ghosts.length) {
+      if (s.mirror && s.record.length > 5 && !this.over) { s.mirror = false; this.ghosts.push({ path: s.record.map((q) => ({ x: -q.x, y: q.y })), i: 0, x: 0, y: 9, charge: 0, inlays: new Set(), cores: new Set() }); this.emit('mirror'); return; }
+      if (!this.timers.length) this.endShot();
+    }
+  }
+
+  // Where would this pearl go? Follows it to its first bounce and a little beyond.
+  preview(angle) {
+    const pearl = this.current, s = Math.sin(angle), c = Math.cos(angle);
+    const b = this.makeBall(pearl, { hold: null }, { dry: true, x: MUZZLE.x + s * 0.9, y: MUZZLE.y - c * 0.9, vx: s * LAUNCH, vy: -c * LAUNCH });
+    uid--;
+    const out = [], dt = 1 / 120; let extra = 0;
+    for (let i = 0; i < 200; i++) {
+      const px = b.x, py = b.y;
+      this.stepBall(b, dt);
+      const jump = hyp(b.x - px, b.y - py) > 1;
+      out.push({ x: b.x, y: b.y, jump, after: !!b.struck });
+      if (b.struck >= 9 || b.y < BOT) break;
+      if (b.struck && ++extra > 20) break;
+      if (b.under && i > 105) break;
+      if (this.inks.some((k) => hyp(k.x - b.x, k.y - b.y) < k.r)) break;
+    }
+    return out;
+  }
+}
+
+const toCursor = (w, b) => { const dx = w.cursor.x - b.x, dy = w.cursor.y - b.y, d = hyp(dx, dy) || 1; return [dx / d, dy / d]; };
+
+const ABILITY = {
+  plain(w, b) { const [x, y] = toCursor(w, b), s = Math.max(16, hyp(b.vx, b.vy)); b.vx = x * s; b.vy = y * s; b.slam = false; },
+  geode(w, b) {
+    if (b.small) return;
+    const n = 5, share = Math.ceil(b.charge * 0.4), base = Math.atan2(b.vy, b.vx) * 0 + Math.PI / 2;
+    for (let i = 0; i < n; i++) {
+      const a = base + (i - 2) * 0.62, s = 12.5;
+      const k = w.makeBall(b.pearl, b.volley, { x: b.x + Math.cos(a) * 0.3, y: b.y + Math.sin(a) * 0.3, vx: Math.cos(a) * s + b.vx * 0.25, vy: Math.sin(a) * s + b.vy * 0.15, charge: share, shard: true, hatched: b.hatched, returned: b.returned, prismed: b.prismed && new Set(b.prismed), wall: b.wall });
+      k.r = b.cores.has('anchor') ? 0.27 : 0.22; k.under = b.under; w.balls.push(k);
+    }
+    if (b.link) { b.link.link = null; b.link = null; }
+    b.gone = true; b.split = true; w.balls = w.balls.filter((q) => q !== b);
+  },
+  anchor(w, b) { b.slam = true; b.under = false; b.tether = null; b.gs = 1; },
+  grapnel(w, b) {
+    const q = w.near(b.x, b.y, 6.5, (p) => p.state !== 'gone' && p.y > b.y - 1.5 && hyp(p.x - b.x, p.y - b.y) > 0.9)[0];
+    if (!q) { b.vy += 8; return; }
+    b.slam = false; b.tether = { x: q.x, y: q.y, len: Math.max(1.3, hyp(q.x - b.x, q.y - b.y)), t: 2.6 }; w.emit('hook', { x: q.x, y: q.y });
+  },
+  ghost(w, b) { b.under = !b.under; if (!b.under) b.vy += 3; },
+  blast(w, b) { const n = Math.max(3, Math.round(b.charge * w.shot.mult)); w.explode(b.x, b.y, 3.1, b, 0, n); b.vy = Math.max(b.vy, 0) + 4; },
+  coral(w, b) { b.seed = null; b.volley.grown = 0; },
+  gemini(w, b) { const o = b.link; if (!o) { b.vy += 9; return; } const dx = b.x - o.x, s = Math.sign(dx || 1); b.vx = s * 11; b.vy = Math.max(b.vy, 0) + 8; o.vx = -s * 11; o.vy = Math.max(o.vy, 0) + 8; b.link = null; o.link = null; w.emit('snap', { x: (b.x + o.x) / 2, y: (b.y + o.y) / 2 }); },
+  nautilus(w, b) { if (b.mark) w.recall(b); else { b.mark = { x: b.x, y: b.y, vx: b.vx, vy: b.vy }; w.emit('mark', { x: b.x, y: b.y }); } },
+  float(w, b) { b.gs = b.gs > 0 ? -1 : 1; b.gsT = b.gs < 0 ? w.t + 1.6 : 0; b.slam = false; },
+  fry(w, b) { const c = w.living().sort((p, q) => hyp(p.x - b.x, p.y - b.y) - hyp(q.x - b.x, q.y - b.y))[0]; if (c) { b.dart = c.id; b.dartT = w.t + 1.5; b.slam = false; b.under = false; } },
+};
