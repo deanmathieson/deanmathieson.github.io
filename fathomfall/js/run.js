@@ -49,7 +49,7 @@ export function freshFixture(type, i = 0) {
 }
 export const stepRng = (run, salt = 0) => makeRng((run.seed ^ Math.imul(run.step + 1, 0x9e3779b1) ^ Math.imul(salt + 7, 0x85ebca6b)) >>> 0);
 
-const HP = [18, 46, 66], DMG = [1.4, 1.7, 1.7], BOSS = [66, 54, 38]; // health and bite by zone: 5% here moves the win rate a lot
+const HP = [18, 58, 92], DMG = [1.4, 1.7, 1.7], BOSS = [112, 165, 120]; // health and bite by zone: 5% here moves the win rate a lot
 export function encounter(run, node) {
   const rng = stepRng(run, 1), p = PACKS[run.zone], t = node.type;
   const kinds = t === 'boss' ? p.boss : t === 'elite' ? rng.pick(p.elite) : rng.pick(node.r <= 1 ? p.easy : p.hard);

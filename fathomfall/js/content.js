@@ -26,7 +26,7 @@ export const INLAYS = {
   ticket: { name: 'Return ticket', text: 'The first time it falls out, it drops back in from the top.', c: '#ff7a6b' },
   halo: { name: 'Halo', text: 'Near misses count. It lights pegs it only brushes past.', c: '#fff3b0' },
   pour: { name: 'Nothing wasted', text: 'Charge you fail to deliver rains on every creature in full.', c: '#6fe3d0' },
-  mirror: { name: 'Mirror', text: 'When the shot ends, a reflection flies the same path flipped left to right.', c: '#d5dcff' },
+  mirror: { name: 'Mirror', text: 'When the shot ends the board restocks. A reflection flies the same path flipped, then dives on a creature with everything it lit.', c: '#d5dcff' },
   hot: { name: 'Hot hands', text: 'Pegs it lights stay hot. The next pearl to touch one sets it off.', c: '#ff5b2e' },
   spread: { name: 'Contagion', text: 'Lighting a special peg turns its nearest plain neighbour into the same kind.', c: '#ff79c8' },
   barb: { name: 'Barb', text: 'Hooks into the first creature it hits. That creature takes half of all damage dealt elsewhere.', c: '#e6e6e6' },

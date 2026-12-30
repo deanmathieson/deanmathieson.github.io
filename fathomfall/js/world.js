@@ -9,7 +9,9 @@ export const HALF = 9, TOP = 9.6, BOT = -10.6, MUZZLE = { x: 0, y: 8.5 };
 export const PEG_R = 0.25, BALL_R = 0.28, G = 18, LAUNCH = 20, STEP = 1 / 240;
 const MAXV = 32;
 // Pressure: lighting this much in one shot sets off the next break. What each break does is in breakPressure().
-export const LEVELS = [18, 55, 115, 190, 280], BREAKS = ['surge', 'split', 'blowout', 'split', 'blowout'];
+export const LEVELS = [18, 55, 115, 190, 280], BREAKS = ['surge', 'split', 'blowout', 'split', 'blowout'], LAP = 90;
+export const nextBreak = (l) => (l < LEVELS.length ? LEVELS[l] : LEVELS[LEVELS.length - 1] + LAP * (l - LEVELS.length + 1)); // after the fifth they keep coming, each one a restock
+const kindOf = (l) => BREAKS[l] || 'blowout', LAST = 30, LOW = 0.12, FREE = 2; // a shot's longest life in seconds, how bare the board gets before it restocks, and how many restocks come free before they start spending pearls
 const MAXB = 34;
 // Roe: beads that spill from popped pegs. Whatever falls out is winched up to the trough, and a full trough tips in with the next drop.
 export const TROUGH = 70, ROE_R = 0.13; const MAXROE = 380, SPILL = { shell: 1, amber: 3, bloom: 5, mine: 2, brass: 3, pod: 3 };
@@ -206,12 +208,12 @@ export class World {
     return b;
   }
   makeBall(pearl, volley, o) { // every field is here from the start: objects that keep one shape run several times quicker
-    return this.dress({ id: uid++, x: 0.1, y: 0.1, vx: 0.1, vy: 0.1, r: BALL_R, gs: 1, charge: 0, volley, pearl: null, cores: null, inlays: null, path: [], pathT: 0, stuck: 0, hits: 0, touch: new Map(), cool: new Map(), born: this.t, wall: false, dry: false, gone: false, split: false, small: false, shard: false, bang: false, slam: false, under: false, returned: false, hatched: false, surfed: false, comet: 0, gsT: 0, dart: 0, dartT: 0, skipT: undefined, ledgeT: undefined, struck: 0, seed: undefined, legs: undefined, link: undefined, mark: undefined, tether: undefined, fired: undefined, prismed: undefined, piped: undefined, warped: undefined, barbed: undefined, ...o }, pearl);
+    return this.dress({ id: uid++, x: 0.1, y: 0.1, vx: 0.1, vy: 0.1, r: BALL_R, gs: 1, charge: 0, volley, pearl: null, cores: null, inlays: null, path: [], pathT: 0, stuck: 0, hits: 0, touch: new Map(), cool: new Map(), born: this.t, till: this.t + 24, diveT: 0, wall: false, dry: false, gone: false, split: false, small: false, shard: false, bang: false, slam: false, under: false, returned: false, hatched: false, surfed: false, comet: 0, gsT: 0, dart: 0, dartT: 0, skipT: undefined, ledgeT: undefined, struck: 0, seed: undefined, legs: undefined, link: undefined, mark: undefined, tether: undefined, fired: undefined, prismed: undefined, piped: undefined, warped: undefined, barbed: undefined, ...o }, pearl);
   }
   launch(angle) {
     if (this.phase !== 'aim') return false;
     this.phase = 'flight'; this.launches++;
-    this.shot = { mult: 1, pegs: 0, loose: 0, spill: 0, pour: 0, dealt: 0, volleys: [], t: 0, amber: null, record: [], mirror: false, slept: false, blooms: 0, heat: this.carry || 0, level: 0 }; this.carry = 0;
+    this.shot = { mult: 1, pegs: 0, loose: 0, spill: 0, pour: 0, dealt: 0, volleys: [], t: 0, amber: null, record: [], mirror: false, stocks: 0, drops: 0, filling: false, slept: false, blooms: 0, heat: this.carry || 0, level: 0 }; this.carry = 0;
     const pearl = this.queue.shift(); this.fillQueue();
     this.send(pearl, angle);
     if (this.has('encore') && this.launches % 3 === 0 && this.lastPearl) { this.send(this.lastPearl, clamp(angle + (angle > 0 ? -0.16 : 0.16), -1.5, 1.5)); this.emit('encore'); }
@@ -318,20 +320,29 @@ export class World {
     return true;
   }
   // ── pressure ───────────────────────────────────────────────
-  build(n) { const s = this.shot; if (!s) return; s.heat += n; while (s.level < LEVELS.length && s.heat >= LEVELS[s.level]) { const l = s.level++; this.after(0.03 + (l % 2) * 0.02, () => this.breakPressure(l)); } }
+  build(n) { const s = this.shot; if (!s) return; s.heat += n; while (s.heat >= nextBreak(s.level) && kindOf(s.level) !== 'blowout') { const l = s.level++; this.after(0.03 + (l % 2) * 0.02, () => this.breakPressure(l)); } }
   spark(p, b) { // once the pressure has broken, every fourth peg jumps to a neighbour
     const q = this.near(p.x, p.y, 3.4, (g) => g.state === 'on')[0]; if (!q || !this.shot) return;
     this.emit('spark', { a: { x: p.x, y: p.y }, b: { x: q.x, y: q.y } }); this.light(q, b.gone ? null : b, 'spark');
   }
   breakPressure(l) {
-    const s = this.shot; if (!s || this.over || this.phase !== 'flight' || s.t > 26) return;
-    const kind = BREAKS[l];
+    this.crack(BREAKS[l]);
+  }
+  sweep() { // a bare board always comes back. A restock the gauge has earned waits until half the board is gone, so none is wasted
+    const s = this.shot; if (!s || s.filling || this.over || s.t > LAST || (!this.balls.length && s.drops > 2)) return false;
+    let on = 0, all = 0; for (const p of this.pegs) if (!p.blocked) { all++; if (p.state === 'on') on++; }
+    const due = s.heat >= nextBreak(s.level) && kindOf(s.level) === 'blowout'; if (on > all * (due ? 0.5 : LOW)) return false;
+    if (due) s.level++; this.crack('blowout'); return true;
+  }
+  crack(kind) {
+    const s = this.shot; if (!s || this.over || this.phase !== 'flight' || s.t > LAST) return;
     if (!this.balls.length) { // too late to matter? Not any more: one drops in to use it
+      if (s.drops++ > 2) return;
       const v = s.volleys[s.volleys.length - 1]; this.balls.push(this.makeBall(v.pearl, v, { x: clamp(this.cursor.x, -6, 6), y: TOP - 0.7, vy: -6, returned: true }));
     }
-    for (const v of s.volleys) if (v.abilities.length) { v.i = 0; v.hold = null; v.nextT = this.t + 0.35; }
+    if (s.stocks <= FREE) for (const v of s.volleys) if (v.abilities.length) { v.i = 0; v.hold = null; v.nextT = this.t + 0.35; }
     for (const f of this.fixtures) if (f.type === 'barrel') f.used = false;
-    const at = this.balls[0]; this.emit('pressure', { kind, level: l + 1, x: at.x, y: at.y });
+    const at = this.balls[0]; this.emit('pressure', { kind, n: s.stocks + 1, x: at.x, y: at.y });
     if (kind === 'surge') for (const b of this.balls) { b.vy = Math.max(b.vy, 0) + 7; for (const p of this.near(b.x, b.y, 2.1, (q) => q.state === 'on')) this.light(p, b, 'surge'); }
     if (kind === 'split') this.split();
     if (kind === 'blowout') this.blowout(at);
@@ -341,15 +352,20 @@ export class World {
       if (b.gone || this.balls.length >= MAXB) continue;
       b.charge = Math.ceil(b.charge * 0.7);
       const sp = Math.max(14, hyp(b.vx, b.vy)), a = Math.atan2(Math.abs(b.vy) + 2, b.vx), n = this.makeBall(b.pearl, b.volley, { x: b.x, y: b.y, vx: Math.cos(a + 0.45) * sp, vy: Math.sin(a + 0.45) * sp, charge: b.charge, prismed: b.prismed && new Set(b.prismed), shard: b.shard, small: b.small, returned: b.returned, hatched: b.hatched, wall: b.wall });
-      n.r = b.r; n.under = b.under; b.vx = Math.cos(a - 0.45) * sp; b.vy = Math.sin(a - 0.45) * sp; b.slam = false; b.tether = null; this.balls.push(n); this.emit('twin', { x: b.x, y: b.y });
+      n.r = b.r; n.under = b.under; n.till = b.till; b.vx = Math.cos(a - 0.45) * sp; b.vy = Math.sin(a - 0.45) * sp; b.slam = false; b.tether = null; this.balls.push(n); this.emit('twin', { x: b.x, y: b.y });
     }
   }
   blowout(at) { // every lit peg goes off, then the board comes back for whatever is still in the water
+    const s = this.shot; s.filling = true; s.stocks++; this.stats.stocks = Math.max(this.stats.stocks || 0, s.stocks);
     const lit = this.pegs.filter((p) => p.state === 'lit').sort((a, b) => hyp(a.x - at.x, a.y - at.y) - hyp(b.x - at.x, b.y - at.y)), gap = Math.min(0.02, 0.6 / (lit.length || 1));
     lit.forEach((p, i) => this.after(i * gap, () => { if (p.state === 'lit') { p.state = 'gone'; p.hot = false; this.spill(p); this.emit('pop', { x: p.x, y: p.y, i }); } }));
     this.volleyAt(lit, lit.length, gap, 'blowout');
     for (const b of this.balls) { b.vy = Math.max(b.vy, 0) + 9; b.slam = false; }
-    this.after(lit.length * gap + 0.12, () => { if (this.shot) this.refresh('blowout', at.x, at.y); });
+    const wait = lit.length * gap + 0.12, x = at.x, y = at.y;
+    this.after(wait, () => { s.filling = false; if (this.shot !== s) return; s.booms = s.chain = 0; if (s.stocks <= FREE) for (const b of this.balls) b.till = Math.max(b.till, this.t + 10);
+      else this.balls.filter((b) => !b.diveT && !b.bang).sort((a, b) => b.charge - a.charge).filter((_, i, l) => i < l.length >> 1).forEach((b, i) => { b.till = this.t + 0.1 + i * 0.05; }); // after that, half the pearls go in with it
+      this.refresh('blowout', x, y); });
+    return wait;
   }
   // Pegs fire themselves at whoever is still standing. Damage lands in up to five hits so it can be spread around.
   volleyAt(pegs, total, gap, src) {
@@ -425,11 +441,24 @@ export class World {
     }
   }
 
+  // Nothing stays up forever. Out of time, a pearl throws itself and all it carries at the nearest creature.
+  dive(b, dt) {
+    if (!b.diveT) { b.diveT = this.t; b.tether = b.mark = null; b.returned = true; b.slam = false; this.emit('dive', { x: b.x, y: b.y }); }
+    const c = this.over || this.t - b.diveT > 2.5 ? null : closest(this, b);
+    if (!c) { b.vx *= 0.98; b.vy = Math.max(-18, b.vy - G * dt * 1.5); b.x = clamp(b.x + b.vx * dt, this.wallL + b.r, this.wallR - b.r); b.y += b.vy * dt; return; }
+    if (this.home(b, c, dt, 'dive')) { const n = Math.max(5, b.charge) * this.shot.mult; b.charge = 0; this.crash(b, c, n, 2.2, 'dive'); this.retire(b); }
+  }
+  home(b, c, dt, src) { // steers at a creature and lights what is in the way; true on contact
+    const [x, y] = toward(b, c), k = Math.min(1, dt * 9); b.vx += (x * 30 - b.vx) * k; b.vy += (y * 30 - b.vy) * k; b.comet = this.t + 0.1; b.x = clamp(b.x + b.vx * dt, this.wallL + b.r, this.wallR - b.r); b.y += b.vy * dt;
+    for (const p of this.pegs) if (p.state === 'on' && !p.blocked && Math.abs(p.x - b.x) < 0.75 && hyp(p.x - b.x, p.y - b.y) < 0.75) this.light(p, b, src);
+    return this.bodies(c).some((o) => hyp(o.x - b.x, o.y - b.y) < o.r + b.r + 0.15);
+  }
+  crash(b, c, n, r, src) { const x = b.x, y = b.y; this.damage(c, n, { x, y, src }); this.emit('deliver', { x, y, n, c, v: 14 }); this.explode(x, y, r, null, 4); }
+
   // ── per-pearl physics. `dry` pearls are for the aiming line. ─
   stepBall(b, dt) {
     const dry = b.dry, t = this.t;
-    // Nothing stays up forever: after 24 seconds a pearl sinks through everything.
-    if (!dry && (t - b.born > 24 || this.shot.t > 26)) { b.tether = null; b.vx *= 0.98; b.vy = Math.max(-18, b.vy - G * dt * 1.5); b.x = clamp(b.x + b.vx * dt, this.wallL + b.r, this.wallR - b.r); b.y += b.vy * dt; b.mark = null; b.returned = true; return; }
+    if (!dry && (t > b.till || this.shot.t > LAST)) return this.dive(b, dt);
     if (b.bang && t - b.born > 1.25) return this.bang(b);
     let gx = 0, gy = -G * b.gs * (b.under ? 0.72 : 1);
     const comet = b.comet > t; if (comet) gy = 0; else if (b.comet) { b.comet = 0; const s = hyp(b.vx, b.vy); if (s > 17) { b.vx *= 17 / s; b.vy *= 17 / s; } }
@@ -536,7 +565,7 @@ export class World {
     // trail bookkeeping
     if ((b.pathT -= dt) <= 0) {
       b.pathT = 1 / 60; b.path.push({ x: b.x, y: b.y }); if (b.path.length > 420) b.path.shift();
-      if (this.shot.mirror && b.volley === this.shot.volleys[0] && this.balls[0] === b) this.shot.record.push({ x: b.x, y: b.y });
+      if (this.shot.mirror && b.volley === this.shot.volleys[0] && this.balls[0] === b && this.shot.record.length < 500) this.shot.record.push({ x: b.x, y: b.y });
       if (this.has('lasso')) this.lasso(b);
     }
     // anything wedged gets worked loose
@@ -648,11 +677,14 @@ export class World {
       if (b.inlays.has('sealegs') && (b.legs ??= Math.min(4, this.living().length)) > 0) { b.legs--; return up('Sea legs'); }
       if (this.has('crowd') && !b.surfed && this.balls.length >= 5) { b.surfed = true; return up('crowd'); }
     }
-    b.gone = true; if (b.link) b.link.link = null;
-    if (b.volley.fuse?.length) { const F = b.volley.fuse; b.volley.fuse = null; const step = Math.max(1, F.length / 10); for (let k = 0, i = 0; k < F.length; k += step, i++) { const p = F[Math.floor(k)]; this.after(0.05 + i * 0.07, () => this.explode(p.x, p.y, 1.7, null, 4)); } this.emit('fuse', { x: b.x }); }
+    this.retire(b);
     if (b.inlays.has('pour')) this.shot.pour += b.charge; else this.shot.spill += b.charge;
     this.emit('out', { x: b.x, y: BOT, charge: b.charge });
     return true;
+  }
+  retire(b) {
+    b.gone = true; if (b.link) b.link.link = null;
+    if (b.volley.fuse?.length) { const F = b.volley.fuse; b.volley.fuse = null; const step = Math.max(1, F.length / 10); for (let k = 0, i = 0; k < F.length; k += step, i++) { const p = F[Math.floor(k)]; this.after(0.05 + i * 0.07, () => this.explode(p.x, p.y, 1.7, null, 4)); } this.emit('fuse', { x: b.x }); }
   }
   recall(b) { const m = b.mark; b.mark = null; this.emit('recall', { x: b.x, y: b.y, x2: m.x, y2: m.y }); b.x = m.x; b.y = m.y; b.vx = m.vx; b.vy = m.vy; b.slam = false; this.cut(b); b.volley.i = Math.max(b.volley.i, b.volley.abilities.lastIndexOf('nautilus') + 1); }
 
@@ -722,7 +754,7 @@ export class World {
     this.fresh ||= [];
     if (this.bucketN !== this.pegs.length || (this.bucketT = (this.bucketT || 0) + 1) >= 4) { this.bucketT = 0; this.bucketN = this.pegs.length; this.bucket(); } // cells are three pearls wide, so a few ticks old is fine
     if ((this.autoT = (this.autoT || 0) - dt) <= 0) {
-      this.autoT = 1 / 30; if (this.auto && !this.over) this.autoMoves();
+      this.autoT = 1 / 30; this.sweep(); if (this.auto && !this.over) this.autoMoves();
       for (const f of this.fixtures) if (f.type === 'coil' && this.t - f.kick > 0.95 && this.balls.length) { const l = this.near(f.x, f.y, 4.8, (q) => q.state === 'on').slice(0, 3); if (!l.length) continue; f.kick = this.t; const b = this.balls.reduce((a, q) => (hyp(q.x - f.x, q.y - f.y) < hyp(a.x - f.x, a.y - f.y) ? q : a)); for (const p of l) { this.emit('arc', { a: { x: f.x, y: f.y + 0.6 }, b: { x: p.x, y: p.y } }); this.light(p, b, 'coil'); } }
     }
     for (const b of this.balls) {
@@ -733,17 +765,22 @@ export class World {
     }
     if (this.fresh.length) { this.balls.push(...this.fresh); this.fresh = []; }
     if (this.balls.some((b) => b.gone)) this.balls = this.balls.filter((b) => !b.gone);
-    for (const g of this.ghosts) {
-      for (let k = 0; k < 1; k++) g.i += dt * 60 * 1.5;
-      const q = g.path[Math.min(g.path.length - 1, Math.floor(g.i))]; g.x = q.x; g.y = q.y;
-      for (const p of this.pegs) if (p.state === 'on' && !p.blocked && hyp(p.x - q.x, p.y - q.y) < 0.72) this.light(p, g, 'mirror');
-      for (const c of this.living()) if (g.charge > 0 && this.bodies(c).some((o) => hyp(o.x - q.x, o.y - q.y) < o.r + 0.3)) { const n = g.charge * s.mult; g.charge = 0; this.damage(c, n, { x: q.x, y: q.y, src: 'mirror' }); this.emit('deliver', { x: q.x, y: q.y, n, c, v: 9 }); }
-      if (g.i >= g.path.length - 1) { g.gone = true; s.loose += g.charge; }
+    for (const g of this.ghosts) { // the reflection: charges up along the flipped path, then goes for a creature
+      if (g.i < g.path.length - 1) {
+        for (let k = Math.max(1, Math.round((dt * 60 * g.rate) / 0.5)), d = (dt * 60 * g.rate) / k; k > 0; k--) { g.i += d; const q = g.path[Math.min(g.path.length - 1, Math.floor(g.i))]; g.vx = (q.x - g.x) * 20; g.vy = (q.y - g.y) * 20; g.x = q.x; g.y = q.y; for (const p of this.pegs) if (p.state === 'on' && !p.blocked && hyp(p.x - q.x, p.y - q.y) < 0.85) this.light(p, g, 'mirror'); }
+        continue;
+      }
+      if (!g.diveT) { g.diveT = this.t; g.vx = 0; g.vy = 12; this.emit('dive', { x: g.x, y: g.y, big: true }); }
+      const c = this.t - g.diveT > 3 ? null : closest(this, g);
+      if (!c) { g.gone = true; s.loose += g.charge; } else if (this.home(g, c, dt, 'mirror')) { const n = Math.max(10, g.charge) * s.mult; g.charge = 0; g.gone = true; this.crash(g, c, n, 3.2, 'mirror'); }
     }
     if (this.ghosts.length) this.ghosts = this.ghosts.filter((g) => !g.gone);
     if (!this.balls.length && !this.ghosts.length) {
-      if (s.mirror && s.record.length > 5 && !this.over) { s.mirror = false; this.ghosts.push({ path: s.record.map((q) => ({ x: -q.x, y: q.y })), i: 0, x: 0, y: 9, charge: 0, inlays: new Set(), cores: new Set() }); this.emit('mirror'); return; }
-      if (!this.timers.length) this.endShot();
+      if (s.mirror && s.record.length > 5 && !this.over) { // a fresh board first, or it would have nothing to do
+        s.mirror = false; const path = s.record.map((q) => ({ x: -q.x, y: q.y })), wait = s.filling ? 0.5 : this.blowout({ x: 0, y: 0 }); this.emit('mirror', { x: path[0].x, y: path[0].y });
+        this.after(wait + 0.3, () => { if (this.shot === s && !this.over) this.ghosts.push({ path, rate: clamp(path.length / 190, 1.5, 2.6), i: 0, x: path[0].x, y: path[0].y, vx: 0, vy: 0, r: 0.36, charge: 0, diveT: 0, inlays: new Set(), cores: new Set() }); }); return;
+      }
+      if (!this.timers.length && !this.sweep()) this.endShot();
     }
   }
 
