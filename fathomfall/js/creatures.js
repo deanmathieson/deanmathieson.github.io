@@ -99,8 +99,8 @@ export const KINDS = {
   },
   smoker: {
     name: 'Smoker', hp: 32, r: 1.2, about: 'Coats pegs in barnacles. A crusted peg needs a crack before it gives anything.',
-    plan: (w, c) => ({ t: 'crust', n: 4, say: 'Crusts six pegs, then bites' }),
-    act(w, c) { for (const p of w.rng.sample(openPegs(w, (q) => !q.crust), 6)) { p.crust = 1; w.emit('crust', { x: p.x, y: p.y, c }); } w.bite(c, 4); return 0.85; },
+    plan: (w, c) => ({ t: 'crust', n: 4, say: 'Crusts fourteen pegs, then bites' }),
+    act(w, c) { for (const p of w.rng.sample(openPegs(w, (q) => !q.crust), 14)) { p.crust = 1; w.emit('crust', { x: p.x, y: p.y, c }); } w.bite(c, 4); return 0.85; },
     step(w, c) { c.x = c.bx; c.y = c.by; },
   },
 
@@ -111,7 +111,7 @@ export const KINDS = {
     plan: (w, c) => (c.shell <= 0 ? (c.bare >= 1 ? { t: 'eat', say: 'Rebuilding with your pegs' } : { t: 'idle', say: 'Homeless and furious' }) : c.beat % 2 ? { t: 'shove', n: 4, say: 'Rent is due' } : { t: 'big', n: 8, say: 'Bringing the house down' }),
     act(w, c, i) {
       if (c.shell <= 0) {
-        if (c.bare++ >= 1) { const eat = w.near(c.x, c.y, 30, (p) => p.state === 'on').slice(0, 12); for (const p of eat) { p.state = 'gone'; w.emit('eaten', { x: p.x, y: p.y, c }); } c.shell = Math.round(c.shellMax * 0.6); c.bare = 0; w.emit('rebuild', { x: c.x, y: c.y, c }); }
+        if (c.bare++ >= 1) { const eat = w.near(c.x, c.y, 30, (p) => p.state === 'on').slice(0, 26); for (const p of eat) { p.state = 'gone'; w.emit('eaten', { x: p.x, y: p.y, c }); } c.shell = Math.round(c.shellMax * 0.6); c.bare = 0; w.emit('rebuild', { x: c.x, y: c.y, c }); }
         else w.bite(c, 4);
       } else if (c.beat++ % 2) { const col = w.rng.range(-6, 6); for (const p of openPegs(w, (q) => Math.abs(q.x - col) < 1.1)) { p.state = 'gone'; w.emit('eaten', { x: p.x, y: p.y, c }); } w.bite(c, 4); } else w.bite(c, 8);
       return 0.95;
@@ -166,7 +166,7 @@ export const KINDS = {
       const k = c.n++ % 4;
       if (k === 1) { if (w.wallR > 6.4) { w.wallL += 0.8; w.wallR -= 0.8; for (const p of w.pegs) if (!p.orbit) p.x *= (w.wallR - 0.4) / (w.wallR + 0.4); for (const f of w.fixtures) { f.x = clamp(f.x, w.wallL + 1, w.wallR - 1); if (f.x2 !== undefined) f.x2 = clamp(f.x2, w.wallL + 1, w.wallR - 1); } w.blockPegs(); w.emit('squeeze', { c }); } w.bite(c, 5); }
       else if (k === 3) w.bite(c, 18);
-      else { for (const p of w.rng.sample(openPegs(w, (q) => !q.crust), 7)) { p.crust = 1; w.emit('crust', { x: p.x, y: p.y, c }); } w.bite(c, 7); }
+      else { for (const p of w.rng.sample(openPegs(w, (q) => !q.crust), 16)) { p.crust = 1; w.emit('crust', { x: p.x, y: p.y, c }); } w.bite(c, 7); }
       return 1;
     },
     step(w, c, dt) {

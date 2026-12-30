@@ -1,6 +1,7 @@
 // Pegs, pearls, rig fixtures and the bell.
 import { THREE, mergeGeometries, toy, LOOK, C, shared } from './gfx.js';
 import { CORES, FIXTURES } from './content.js';
+import { PEG_R } from './world.js';
 import { TAU, damp, clamp, hyp, lerp } from './util.js';
 
 const flat = (g) => (g.index ? g.toNonIndexed() : g);
@@ -12,18 +13,20 @@ const mesh = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.
 // ── pegs ─────────────────────────────────────────────────────
 const GEO = {
   shell() { // a limpet, ridged toward the viewer
-    const g = new THREE.SphereGeometry(0.37, 36, 18); g.rotateX(Math.PI / 2); const p = g.attributes.position;
+    const g = new THREE.SphereGeometry(0.37, 27, 12); g.rotateX(Math.PI / 2); const p = g.attributes.position;
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), r = hyp(x, y), a = Math.atan2(y, x), k = 1 + Math.cos(a * 9) * 0.075 * clamp(r / 0.3, 0, 1); p.setXY(i, x * k, y * k); p.setZ(i, z * (z > 0 ? 1.05 : 0.5)); }
     g.computeVertexNormals(); return g;
   },
   amber() { const g = new THREE.OctahedronGeometry(0.46, 0); g.scale(0.92, 1.05, 0.8); g.rotateY(0.5); g.computeVertexNormals(); return g; },
+  pod() { const g = new THREE.SphereGeometry(0.4, 20, 14), b = [g]; for (let i = 0; i < 5; i++) { const q = (i / 5) * TAU; b.push(at(new THREE.SphereGeometry(0.12, 10, 8), Math.cos(q) * 0.4, Math.sin(q) * 0.4, 0.12, 0, 0, 0)); } b.push(at(new THREE.SphereGeometry(0.2, 14, 10), 0, 0, 0.3, 0, 0, 0)); return merge(...b); },
   bloom() { const p = [new THREE.SphereGeometry(0.19, 14, 10).translate(0, 0, 0.2)]; for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU, g = new THREE.SphereGeometry(0.19, 12, 8); g.scale(1.15, 0.72, 0.5); p.push(at(g, Math.cos(a) * 0.25, Math.sin(a) * 0.25, 0.03, 0, 0, a)); } return merge(...p); },
   mine() { const p = [new THREE.SphereGeometry(0.29, 18, 14)]; for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU + 0.2; p.push(at(new THREE.ConeGeometry(0.075, 0.2, 7).translate(0, 0.35, 0), 0, 0, 0, 0, 0, a)); } for (const [x, y] of [[0.14, 0.1], [-0.14, 0.12], [0, -0.16]]) p.push(new THREE.SphereGeometry(0.06, 8, 6).translate(x, y, 0.25)); return merge(...p); },
   brass() { return merge(at(new THREE.CylinderGeometry(0.36, 0.36, 0.13, 28), 0, 0, 0, Math.PI / 2), new THREE.TorusGeometry(0.33, 0.055, 8, 28), at(new THREE.BoxGeometry(0.1, 0.32, 0.18), 0, 0, 0.02)); },
 };
-const TINT = (z) => ({ shell: LOOK[z].peg, amber: '#ffae1a', bloom: z === 1 ? '#8dffb0' : '#ff5fb4', mine: '#4b4763', brass: '#f3cf57' });
-const LIT = (z) => ({ shell: LOOK[z].lit, amber: '#ffcf3f', bloom: z === 1 ? '#b6ffcb' : '#ff9ad2', mine: '#ff4a2e', brass: '#fff0a6' });
-const CAP = 110;
+const TINT = (z) => ({ shell: LOOK[z].peg, amber: '#ffae1a', bloom: z === 1 ? '#8dffb0' : '#ff5fb4', mine: '#4b4763', brass: '#f3cf57', pod: '#7ff0ff' });
+const LIT = (z) => ({ shell: LOOK[z].lit, amber: '#ffcf3f', bloom: z === 1 ? '#b6ffcb' : '#ff9ad2', mine: '#ff4a2e', brass: '#fff0a6', pod: '#e8feff' });
+const PK = PEG_R / 0.36; // the peg shapes were drawn for this radius
+const CAP = 200;
 
 export class Pegs {
   constructor(board) {
@@ -53,11 +56,11 @@ export class Pegs {
       const ink = w.inks.some((k) => hyp(k.x - p.x, k.y - p.y) < k.r) ? 1 : 0; a.h = damp(a.h, ink, 5, dt);
       if (a.s < 0.02) continue;
       const ty = p.type, spin = ty === 'amber' ? t * 1.1 + p.id : ty === 'brass' ? Math.sin(t * 1.6 + p.id) * 0.7 : 0, rz = ty === 'bloom' ? t * 0.35 + p.id : ty === 'mine' ? Math.sin(t + p.id) * 0.3 : p.id * 1.7;
-      const s = a.s * (ty === 'bloom' ? 1 + Math.sin(t * 3 + p.id) * 0.06 : 1);
+      const s = a.s * PK * (ty === 'bloom' ? 1 + Math.sin(t * 3 + p.id) * 0.06 : 1);
       this.put(ty, a.x, a.y, 0, s, rz, spin, a.l > 0.5 ? this.lit[ty] : this.tint[ty], [a.l, a.f * 0.7, a.h, p.hot && p.state === 'lit' ? 1 : 0]);
-      if (ty === 'amber' || ty === 'bloom') this.put('halo', a.x, a.y, -0.1, s * (1.05 + Math.sin(t * 2.4 + p.id) * 0.06), 0, 0, this.tint[ty], [0.45, 0, a.h, 0]);
-      if (p.crust) this.put('crust', a.x, a.y, 0.06, a.s * 1.25, p.id, 0, '#ffffff', [0, 0, a.h, 0]);
-      if (p.egg && p.state === 'on') { const u = 1 + Math.sin(t * (9 - p.egg * 2.4)) * 0.09; this.put('egg', a.x + 0.12, a.y + 0.26, 0.42, u, -0.3, 0, p.egg === 1 ? '#ff9a7a' : '#eaffc9', [0.25, 0, a.h, 0]); }
+      if (ty === 'amber' || ty === 'bloom' || ty === 'pod') this.put('halo', a.x, a.y, -0.1, s * (1.05 + Math.sin(t * 2.4 + p.id) * 0.06), 0, 0, this.tint[ty], [0.45, 0, a.h, 0]);
+      if (p.crust) this.put('crust', a.x, a.y, 0.06, a.s * PK * 1.25, p.id, 0, '#ffffff', [0, 0, a.h, 0]);
+      if (p.egg && p.state === 'on') { const u = 1 + Math.sin(t * (9 - p.egg * 2.4)) * 0.09; this.put('egg', a.x + 0.08, a.y + 0.18, 0.3, u * 0.8, -0.3, 0, p.egg === 1 ? '#ff9a7a' : '#eaffc9', [0.25, 0, a.h, 0]); }
     }
     for (const k in this.sets) { const S = this.sets[k], g = S.m.geometry; S.m.count = Math.min(S.n, CAP); S.m.instanceMatrix.needsUpdate = g.attributes.iCol.needsUpdate = g.attributes.iFx.needsUpdate = true; }
   }

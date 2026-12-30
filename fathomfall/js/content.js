@@ -2,16 +2,16 @@
 // what these things actually do lives in world.js and creatures.js.
 
 export const CORES = {
-  plain: { name: 'Plain pearl', passive: 'Honest and round.', act: 'Kick', text: 'Darts toward where you point.', uses: 1, a: '#fff6e6', b: '#e9b7a4' },
+  plain: { name: 'Plain pearl', passive: 'Honest and round.', act: 'Comet', text: 'Tears toward where you point, straight through every peg in the way.', uses: 1, a: '#fff6e6', b: '#e9b7a4' },
   geode: { name: 'Geode', passive: 'Full of itself.', act: 'Shatter', text: 'Breaks into five shards. Each keeps 40% of the charge.', uses: 1, a: '#b98cff', b: '#4a2a8a' },
-  anchor: { name: 'Anchor', passive: 'Heavy. Bursts pegs instead of bouncing off them.', act: 'Plummet', text: 'Drops dead straight through everything. Ignores armour.', uses: 1, a: '#56616e', b: '#1b222b' },
-  grapnel: { name: 'Grapnel', passive: 'Trails a line.', act: 'Swing', hold: true, text: 'Hold to hook the nearest peg and swing. Let go to fling.', uses: 2, a: '#ffcf5a', b: '#a8641c' },
-  ghost: { name: 'Drowned pearl', passive: 'Slips through pegs and lights them on the way.', act: 'Surface', text: 'Turns solid. Press again to go back under.', uses: 3, a: '#d9fff4', b: '#5fc7bd' },
+  anchor: { name: 'Anchor', passive: 'Heavy. Bursts pegs instead of bouncing off them.', act: 'Plummet', text: 'Drops dead straight through everything, ignores armour, and lands like a depth charge.', uses: 1, a: '#56616e', b: '#1b222b' },
+  grapnel: { name: 'Grapnel', passive: 'Trails a line that lights whatever it cuts across.', act: 'Swing', hold: true, text: 'Hold to hook the nearest peg and swing. Let go to fling.', uses: 2, a: '#ffcf5a', b: '#a8641c' },
+  ghost: { name: 'Drowned pearl', passive: 'Slips through pegs and lights them on the way.', act: 'Surface', text: 'Turns solid with a pulse that lights pegs around it. Press again to go back under.', uses: 3, a: '#d9fff4', b: '#5fc7bd' },
   blast: { name: 'Blastcap', passive: 'Handle gently.', act: 'Detonate', text: 'Lights every peg nearby, hits every creature nearby, throws itself upward.', uses: 1, a: '#ff6b4a', b: '#7a1420' },
-  coral: { name: 'Coral seed', passive: 'Wants to grow.', act: 'Grow', hold: true, text: 'Hold to lay a ledge behind it. Ledges stay for the whole fight.', uses: 2, a: '#ff8fb0', b: '#c22d63' },
-  gemini: { name: 'Gemini', passive: 'Two pearls on one cord. The cord lights any peg it sweeps.', act: 'Snap', text: 'Cuts the cord and flings both apart.', uses: 1, a: '#ffe28a', b: '#3fa7ff' },
-  nautilus: { name: 'Nautilus', passive: 'Falls out? Goes back to its mark.', act: 'Remember', text: 'First press leaves a mark. Second press returns to it, charge and all.', uses: 2, a: '#ffe9cf', b: '#d8693a' },
-  float: { name: 'Floatstone', passive: 'Light as breath.', act: 'Invert', text: 'Flips its gravity for a moment.', uses: 3, a: '#a8f0ff', b: '#2c86c9' },
+  coral: { name: 'Coral seed', passive: 'Wants to grow.', act: 'Grow', hold: true, text: 'Hold to lay a springy ledge behind it. Ledges kick pearls away and last four hits.', uses: 2, a: '#ff8fb0', b: '#c22d63' },
+  gemini: { name: 'Gemini', passive: 'Two pearls on one cord. The cord lights any peg it sweeps.', act: 'Snap', text: 'Cuts the cord. Both halves tear off sideways through the pegs.', uses: 1, a: '#ffe28a', b: '#3fa7ff' },
+  nautilus: { name: 'Nautilus', passive: 'Falls out? Goes back to its mark.', act: 'Remember', text: 'First press leaves a mark. Second press bursts a twin out of it, charge and all.', uses: 2, a: '#ffe9cf', b: '#d8693a' },
+  float: { name: 'Floatstone', passive: 'Light as breath.', act: 'Invert', text: 'Shoots upward like a cork, straight through the pegs, then falls again.', uses: 3, a: '#a8f0ff', b: '#2c86c9' },
   fry: { name: 'Lanternfry', passive: 'Drifts toward unlit pegs.', act: 'Dart', text: 'Streaks at the nearest creature, lighting pegs it passes through.', uses: 1, a: '#d6ff7a', b: '#3f9a4a' },
 };
 
@@ -59,6 +59,7 @@ export const PEGS = {
   bloom: { name: 'Bloom', text: 'Brings every peg back.' },
   mine: { name: 'Mine', text: 'Explodes. Lights pegs, throws pearls, hurts creatures.' },
   brass: { name: 'Brass', text: 'Pays 2 brass.' },
+  pod: { name: 'Pod', text: 'Releases a loose pearl.' },
 };
 
 export const BELLS = [

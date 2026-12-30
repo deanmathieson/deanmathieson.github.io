@@ -72,9 +72,9 @@ export function toy(o = {}) {
 }
 
 const FINAL = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uAsp: { value: 1 }, uCA: { value: 0 }, uSlow: { value: 0 }, uHurt: { value: 0 }, uLow: { value: 0 }, uDim: { value: 0 }, uWaves: { value: Array.from({ length: 5 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uTint: { value: C('#0b3040') } },
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uAsp: { value: 1 }, uCA: { value: 0 }, uSlow: { value: 0 }, uHurt: { value: 0 }, uLow: { value: 0 }, uDim: { value: 0 }, uHeat: { value: 0 }, uFlash: { value: 0 }, uWaves: { value: Array.from({ length: 5 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uTint: { value: C('#0b3040') } },
   vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
-  fragmentShader: `varying vec2 vUv;uniform sampler2D tDiffuse;uniform float uTime,uAsp,uCA,uSlow,uHurt,uLow,uDim;uniform vec4 uWaves[5];uniform vec3 uTint;
+  fragmentShader: `varying vec2 vUv;uniform sampler2D tDiffuse;uniform float uTime,uAsp,uCA,uSlow,uHurt,uLow,uDim,uHeat,uFlash;uniform vec4 uWaves[5];uniform vec3 uTint;
   float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
   void main(){
     vec2 u=vUv; vec2 off=vec2(0.);
@@ -85,6 +85,9 @@ const FINAL = {
     float lum=dot(c,vec3(.3,.6,.1)); c=mix(c,vec3(lum)*vec3(.92,1.02,1.1),uSlow*.35);
     float v=smoothstep(.95,.18,r*1.55); c=mix(uTint*.35,c,mix(1.,v,.62+uSlow*.25));
     c=mix(c,vec3(.75,.05,.06),clamp((uHurt*.55+uLow*(.16+.07*sin(uTime*4.)))*smoothstep(.04,.42,r),0.,.8));
+    float beat=.5+.5*sin(uTime*11.), ang=atan(q.y,q.x*uAsp), ray=smoothstep(.55,1.,sin(ang*23.+sin(uTime*2.3)*2.)*.5+sin(ang*41.-uTime*5.)*.5);
+    vec3 hc=mix(vec3(1.,.62,.12),vec3(1.,.16,.42),smoothstep(.45,1.,uHeat)); c=mix(c,(c-lum)*1.35+lum,uHeat*.5);
+    c+=hc*uHeat*smoothstep(.1,.46,r)*(.3+.16*beat+.45*ray*uHeat); c+=hc*uFlash*.5*(1.-smoothstep(0.,.5,r)*.5);
     c*=1.-uDim*.55; c=c/(1.+max(c-.75,0.)*.55);
     c=mix(12.92*c,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c));
     c+=(h(u*vec2(917.,613.)+fract(uTime))-.5)*.018; gl_FragColor=vec4(c,1.);
@@ -104,7 +107,7 @@ export class Gfx {
     this.composer.addPass(new ShaderPass({ uniforms: { tDiffuse: { value: null } }, vertexShader: FINAL.vertexShader, fragmentShader: 'varying vec2 vUv;uniform sampler2D tDiffuse;void main(){vec3 c=texture2D(tDiffuse,vUv).rgb;if(isnan(c.r+c.g+c.b)||isinf(c.r+c.g+c.b))c=vec3(.1,.4,.45);gl_FragColor=vec4(clamp(c,0.,12.),1.);}' }));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.5, 0.55, 0.95); this.composer.addPass(this.bloom);
     this.final = new ShaderPass(FINAL); this.composer.addPass(this.final); this.fu = this.final.uniforms;
-    this.shake = 0; this.kick = { x: 0, y: 0 }; this.focus = { x: 0, y: 0, k: 0 }; this.look = { x: 0, y: 0 }; this.zoomT = 0; this.waveI = 0; this.motion = true; this.scale = 1; this.slowFrames = 0;
+    this.shake = 0; this.heat = 0; this.heatT = 0; this.kick = { x: 0, y: 0 }; this.focus = { x: 0, y: 0, k: 0 }; this.look = { x: 0, y: 0 }; this.zoomT = 0; this.waveI = 0; this.motion = true; this.scale = 1; this.slowFrames = 0;
     this.v = new THREE.Vector3(); this.ray = new THREE.Raycaster(); this.plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
     this.buildWater(); this.setZone(0); this.resize();
     addEventListener('resize', () => this.resize());
@@ -200,13 +203,13 @@ export class Gfx {
   unproject(px, py) { this.ray.setFromCamera({ x: (px / this.w) * 2 - 1, y: -(py / this.h) * 2 + 1 }, this.camera); const o = new THREE.Vector3(); return this.ray.ray.intersectPlane(this.plane, o) ? { x: o.x, y: o.y } : { x: 0, y: 0 }; }
   frame(dt, raw) {
     shared.uTime.value += dt; const t = shared.uTime.value, f = this.focus, c = this.camera;
-    this.shake = Math.max(0, this.shake - raw * 2.3); const s = this.shake * this.shake * 0.55;
+    this.shake = Math.max(0, this.shake - raw * 2.3); this.heat = damp(this.heat, this.heatT, this.heatT > this.heat ? 6 : 2.2, raw); const s = this.shake * this.shake * 0.55 + (this.motion ? Math.max(0, this.heat - 0.3) * 0.045 : 0);
     const k = (this.zoomT = damp(this.zoomT, f.k, f.k > this.zoomT ? 7 : 3.4, raw));
     const px = this.motion ? this.look.x * 0.7 : 0, py = this.motion ? this.look.y * 0.35 : 0;
     this.fx ??= 0; this.fy ??= 0; this.fx = damp(this.fx, f.x, 6, raw); this.fy = damp(this.fy, f.y, 6, raw);
     const tx = this.fx * k * 0.75, ty = this.cy + (this.fy - this.cy) * k * 0.75;
-    c.position.set(tx + px + (Math.random() - 0.5) * s, ty + py + (Math.random() - 0.5) * s, this.dist * (1 - k * 0.42)); c.lookAt(tx + (Math.random() - 0.5) * s * 0.4, ty, 0); c.updateMatrixWorld();
-    const u = this.fu; u.uTime.value = t; u.uCA.value = damp(u.uCA.value, 0, 5, raw); u.uHurt.value = damp(u.uHurt.value, 0, 3, raw); u.uSlow.value = damp(u.uSlow.value, f.k > 0.1 ? 1 : 0, 7, raw);
+    c.position.set(tx + px + (Math.random() - 0.5) * s, ty + py + (Math.random() - 0.5) * s, this.dist * (1 - k * 0.42) * (1 - (this.motion ? this.heat * 0.035 : 0))); c.lookAt(tx + (Math.random() - 0.5) * s * 0.4, ty, 0); c.updateMatrixWorld();
+    const u = this.fu; u.uTime.value = t; u.uHeat.value = this.heat; u.uFlash.value = damp(u.uFlash.value, 0, 6, raw); u.uCA.value = damp(u.uCA.value, 0, 5, raw); u.uHurt.value = damp(u.uHurt.value, 0, 3, raw); u.uSlow.value = damp(u.uSlow.value, f.k > 0.1 ? 1 : 0, 7, raw);
     for (const w of u.uWaves.value) if (w.w > 0) { w.z += raw * 0.75; w.w -= raw * 1.7; }
     this.motes.material.uniforms.uPx.value = this.renderer.getPixelRatio();
     this.composer.render();

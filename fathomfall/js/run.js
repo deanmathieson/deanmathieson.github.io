@@ -49,12 +49,13 @@ export function freshFixture(type, i = 0) {
 }
 export const stepRng = (run, salt = 0) => makeRng((run.seed ^ Math.imul(run.step + 1, 0x9e3779b1) ^ Math.imul(salt + 7, 0x85ebca6b)) >>> 0);
 
-const HP = [1, 1.5, 2.2], DMG = [1, 1.15, 1.3];
+const HP = [6, 14.5, 18.6], DMG = [1.25, 1.45, 1.42];
 export function encounter(run, node) {
   const rng = stepRng(run, 1), p = PACKS[run.zone], t = node.type;
   const kinds = t === 'boss' ? p.boss : t === 'elite' ? rng.pick(p.elite) : rng.pick(node.r <= 1 ? p.easy : p.hard);
-  const bossScale = [1, 1, 1][run.zone];
-  return { creatures: placePack(rng, kinds), hpScale: t === 'boss' ? bossScale : HP[run.zone] * (1 + node.r * 0.09) * (t === 'elite' ? 1.15 : 1), dmgScale: t === 'boss' ? 1 : DMG[run.zone], seed: Math.floor(rng() * 1e9) };
+  const bossScale = [31, 28, 23][run.zone];
+  const more = t === 'boss' ? 0 : (run.zone === 0 && node.r === 0 ? 1 : 2) + (t === 'elite' ? 1 : 0), waves = Array.from({ length: more }, (_, i) => placePack(rng, rng.pick(i === more - 1 && node.r > 0 ? p.hard : p.easy)));
+  return { creatures: placePack(rng, kinds), waves, hpScale: t === 'boss' ? bossScale : HP[run.zone] * (1 + node.r * 0.09) * (t === 'elite' ? 1.15 : 1), dmgScale: t === 'boss' ? 1 : DMG[run.zone], seed: Math.floor(rng() * 1e9) };
 }
 
 function pool(run, meta) {
